@@ -9,16 +9,30 @@
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
-constexpr uint16_t Version = 14;
-constexpr const char *VersionText = "14";
+constexpr uint16_t Version = 15;
+constexpr const char *VersionText = "15";
 constexpr size_t HeaderBytes = 32, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 struct Packet { Type type; uint32_t seq; uint8_t nonce[16]; const uint8_t *body; size_t size; };
 inline uint32_t rd32(const uint8_t *b){return uint32_t(b[0])|uint32_t(b[1])<<8|uint32_t(b[2])<<16|uint32_t(b[3])<<24;}
 inline void wr32(uint8_t *b,uint32_t v){for(int i=0;i<4;i++)b[i]=uint8_t(v>>(i*8));}
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::RoadPause;}
+namespace recovery_wire {
+enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch};
+inline bool valid(bool receiver_is_host,const uint8_t *body,size_t size){
+    if(!body||size!=5)return false;
+    auto op=body[0];auto value=rd32(body+1);
+    if(receiver_is_host)return (op==Skip||op==Applied||op==SceneOK||op==SceneMismatch)&&value;
+    if(op==Policy)return !value||(value>=120&&value<=300);
+    if(op==Run)return true;
+    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck)&&value;
+}
+inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
+    return start&&seconds&&now>=start&&now-start>=uint64_t(seconds)*1000;
+}
+}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::Recovery;}
 inline size_t body_bytes(Type t){
     switch(t){
     case Type::MissionFrame:return sizeof(drmission::Frame);
@@ -34,7 +48,7 @@ inline size_t body_bytes(Type t){
     case Type::VoteText:return sizeof(drvote::Text);
     case Type::VotePick:return sizeof(drvote::Pick);
     case Type::RoadPause:case Type::ReturnLobby:case Type::LivingSeats:return 1;
-    case Type::StatGain:return 5;
+    case Type::Recovery:case Type::StatGain:return 5;
     case Type::VoteClose:return 4;
     case Type::CrewEntry:return sizeof(drmission::CrewEntry);
     case Type::LobbyRules:return sizeof(drvote::Rules);
@@ -67,6 +81,7 @@ struct Session {
     // Called only after the Steam transport has authenticated and authorized
     // its peer. No SteamID, player slot, command or path is accepted in packets.
     bool accept(const Packet &p){
+        if(p.type==Type::Recovery&&!recovery_wire::valid(host,p.body,p.size))return false;
         if(phase==Phase::Closed||rx==UINT32_MAX||p.seq!=rx+1)return false;
         if(phase==Phase::AwaitChallenge){
             if(p.type!=Type::Challenge||memcmp(p.body,fingerprint,32))return false;
@@ -80,7 +95,7 @@ struct Session {
             }else if(phase==Phase::AwaitReady){
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
-            }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::RoadPause){
+            }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
                 if(host ? (p.type!=Type::Pick&&p.type!=Type::MissionInput&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
                     p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&

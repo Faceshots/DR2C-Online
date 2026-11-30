@@ -236,7 +236,6 @@ static void earned(int key,int amount){
     if(!hosting||!party_active||key<0||key>=128||amount<1||amount>99)return;
     uint8_t body[]={uint8_t(key),uint8_t(amount)};broadcast(Type::Award,body,2);
 }
-static bool invite_registered;
 extern "C" void *dr_make_invite_callback();
 static_assert(sizeof(GameLobbyJoinRequested_t)==16,"Steam invite payload");
 struct LobbyInvite { uint64_t lobby, sender, deadline; };
@@ -270,7 +269,6 @@ static void pump_invite(){
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
     set_status("Accepted Steam invite. Checking the lobby...");
 }
-static CCallbackBase *on_invite;
 static void register_invites(){
     char startup[24]{};
     DWORD size=GetEnvironmentVariableA("DRTC_CONNECT_LOBBY",startup,sizeof(startup));
@@ -278,15 +276,29 @@ static void register_invites(){
         char *end=nullptr;uint64_t id=strtoull(startup,&end,10);
         if(*end==0&&id!=UINT64_MAX)queue_invite(CSteamID(id),0);
     }
-    on_invite=static_cast<CCallbackBase*>(dr_make_invite_callback());
-    p_SteamAPI_RegisterCallback(on_invite,GameLobbyJoinRequested_t::k_iCallback);invite_registered=true;
+    auto *on_invite=static_cast<CCallbackBase*>(dr_make_invite_callback());
+    p_SteamAPI_RegisterCallback(on_invite,GameLobbyJoinRequested_t::k_iCallback);
 }
-static void unregister_invites(){if(invite_registered)p_SteamAPI_UnregisterCallback(on_invite);invite_registered=false;}
 
 static uint64_t friend_page_ids[5];
 static int friend_page;
 static void party_number(void *vm){
-    int op=FN(0x425560,int,void*)(vm),arg=FN(0x425560,int,void*)(vm),result=0;
+    int op=FN(0x425560,int,void*)(vm);
+    if(op==53){
+        const char *save=FN(0x425670,const char*,void*)(vm);
+        resume_saved_run(save);FN(0x424b00,void,void*,int)(vm,0);return;
+    }
+    int arg=FN(0x425560,int,void*)(vm),result=0;
+    if(op==54){FN(0x424b80,void,void*,const char*)(vm,saved_owner(arg));return;}
+    if(op==55){
+        bool ready=!lobby_id||hosting;
+        if(lobby_id&&hosting){
+            for(const auto &p:peers)if(p.connection&&p.session.phase!=drnet::Phase::Ready)ready=false;
+            ready=ready&&joinable(false);
+        }
+        FN(0x424b00,void,void*,int)(vm,ready);return;
+    }
+    if(op==56){FN(0x424b00,void,void*,int)(vm,wait_option(arg));return;}
     if(op==52){
         char path[MAX_PATH];
         snprintf(path,sizeof(path),"%s\\cloud-%llu.ini",config_dir,self_id);
@@ -365,6 +377,7 @@ static void party_label(void *vm){
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
+    if(op==8)s=wait_label();
     char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
 static void qa_arm_title(void*);
@@ -481,7 +494,7 @@ static int card(void *button,int event){
     }
     return FN(0x47acf0,int,void*,int)(b,event);
 }
-static void leave_lobby(){if(lobby_id&&!pending_call)leave();}
+static void leave_lobby(){if(lobby_id&&!pending_call)leave(true);}
 static void open_extra(){eval_local("dr-extra");}
 static void invite(){if(guest_on_road&&!hosting){road_pause_key();return;}command=3;}
 static void toggle(){if(guest_on_road&&!hosting)eval_local("dr-road-roster");else command=6;}
@@ -624,7 +637,10 @@ static void party_frame(){
     restore_run_setup();
     in_lobby_picker=false;
     if(party_active&&left_title&&(!lobby_id||hosting)){if(hosting)eval_local("dr-sample-unlocks");party_active=town_session=in_shared_run=left_title=false;reset_run_navigation();
-        if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);joinable(true);}}
+        if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);
+            for(int i=0;i<3;i++)if(!peers[i].connection)seats[i+1]={};
+            if(recovery_lobby&&open_lobby)p_SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking,lobby_id,k_ELobbyTypeFriendsOnly);
+            recovery_lobby=false;memset(skipped_members,0,sizeof(skipped_members));push_roster();joinable(true);}}
     if(!party_active)memset(progress_baseline,-1,sizeof(progress_baseline));
     static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
     title_layout();

@@ -1,5 +1,11 @@
 {
   "patches": {
+    "deathforth/base.df": [
+      {
+        "old": ": to-road \"GAME-MARKER\" $anew ( rdump ) to-road ;\n",
+        "new": "0 value dr-online-vm-ready\n: dr-mark-online-vm dr-online-vm-ready 0= if \"DR-ONLINE-GAME-MARKER\" $anew 1 to dr-online-vm-ready then ;\n: to-road dr-online-vm-ready if \"DR-ONLINE-GAME-MARKER\" else \"GAME-MARKER\" then $anew ( rdump ) to-road ;\n"
+      }
+    ],
     "deathforth/boot.df": [
       {
         "old": "USES filesave.df\n",
@@ -274,10 +280,16 @@
         "new": "cyoa: deletedata\n 0 33 dr-party-action drop\n"
       }
     ],
+    "deathforth/game-load.df": [
+      {
+        "old": "\tload-current-game team-count if then;\n",
+        "new": "\tload-current-game team-count if\n        0 10 dr-party-action 1 = if slot-data-name $sread if 53 dr-party-action drop then then\n    then;\n"
+      }
+    ],
     "deathforth/game-save.df": [
       {
-        "old": "\t\t\troad{ road-trip-days } best-endless > if \t\n",
-        "new": "\t\t\troad{ road-trip-days } dup 45 dr-party-action drop best-endless > if \t\n"
+        "old": "\t\tdumpstate\n",
+        "new": "\t\tdumpstate\n\t\t0 10 dr-party-action 1 = if 4 for i 1- 54 dr-party-action $sprint next then\n"
       }
     ],
     "deathforth/game-select.df": [
@@ -287,11 +299,15 @@
       },
       {
         "old": "\t: continue-the-saved-game-here\n",
-        "new": "\t: continue-the-saved-game-here\n        0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n"
+        "new": "\t: continue-the-saved-game-here\n        0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n\t\t0 10 dr-party-action 1 = if 0 55 dr-party-action 0= if \"Wait for the lobby to finish connecting.\" topmsg exit then then\n"
       },
       {
         "old": "\tcyoa-choice: new-gamestart\n\t\tchoicenum saveslot!\n",
         "new": "\tcyoa-choice: new-gamestart\n\t\tchoicenum saveslot!\n\t\t0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n\t\t0 26 dr-party-action drop\n"
+      },
+      {
+        "old": "\t\tgstats{ tutorial-done } if select-cyoa then;\n",
+        "new": "\t\tgstats{ tutorial-done } 0 10 dr-party-action 1 = or if select-cyoa then;\n"
       }
     ],
     "deathforth/game-start.df": [

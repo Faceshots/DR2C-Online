@@ -7,6 +7,22 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
+    for(unsigned seconds=120;seconds<=300;seconds+=30){
+        const uint64_t start=29000,end=start+1000*seconds;
+        CHECK(!recovery_wire::expired(start,seconds,end-1));
+        CHECK(recovery_wire::expired(start,seconds,end));
+        CHECK(recovery_wire::expired(start,seconds,end+1));
+        CHECK(!recovery_wire::expired(start,0,end+1));
+    }
+    for(unsigned op=0;op<256;op++){
+        uint8_t wire[5]={uint8_t(op)};
+        for(auto value:{0u,1u,119u,120u,300u,301u,UINT32_MAX}){
+            wr32(wire+1,value);
+            CHECK(recovery_wire::valid(true,wire,5)==((op==3||op==5||op==8||op==9)&&value!=0));
+            CHECK(recovery_wire::valid(false,wire,5)==(op==6||(op==0&&(!value||(value>=120&&value<=300)))||((op==1||op==2||op==4||op==7)&&value)));
+            CHECK(!recovery_wire::valid(true,wire,4));
+        }
+    }
     Access a;CHECK(a.parse(""));CHECK(!a.contains(76561198000000001ull));
     CHECK(a.parse("76561198000000001, 76561198000000002"));CHECK(a.count==2);
     CHECK(authorized(a,76561198000000009ull,76561198000000001ull,true,true,true));

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,6 +32,14 @@ def main():
         parser.error("--headers must point to the SDK public/steam directory")
     manifest_path = ADDON / "overlay-manifest.json"
     manifest = json.loads(manifest_path.read_bytes())
+    pin_source = (ROOT / "src/startup_helpers.inc").read_text(encoding="ascii")
+    pins = dict(re.findall(r'L"([^"]+)", "([0-9a-f]{64})"', pin_source))
+    if set(pins) != set(manifest["startup_helpers"]) or len(pins) != 6:
+        raise ValueError("Expected all six startup helpers in the launcher pins and manifest.")
+    for name, expected in pins.items():
+        if digest(ADDON / name) != expected:
+            raise ValueError(f"Review {name} and update its launcher pin before building.")
+    manifest["startup_helpers"] = pins
     BUILD.mkdir(exist_ok=True)
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(BUILD / "zig-cache"),
                ZIG_LOCAL_CACHE_DIR=str(BUILD / "zig-local"), SOURCE_DATE_EPOCH="0")
@@ -51,7 +60,7 @@ def main():
             "-std=c++17", "-O2", "-fno-rtti", online / "invite_callback.cpp", "-o", "invite.obj")
         run(zig, "cc", *target, "-c", online / "mouse_feature.c", "-o", "mouse.obj")
         run(zig, "cc", *target, "-s", "-municode", "-Wl,--subsystem,windows",
-            src / "steam_entry.c", "-lshell32", "-o", "steam-entry.exe")
+            src / "steam_entry.c", "-lshell32", "-ladvapi32", "-o", "steam-entry.exe")
         native = {"dr_online.dll": "-shared", "online-probe.exe": "-DDRTC_PROBE"}
         for name, flag in native.items():
             run(*cxx, flag, "-s", "-I" + str(headers), online / "online.cpp", "invite.obj",

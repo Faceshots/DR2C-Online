@@ -6,6 +6,7 @@
 !/LICENSE
 !/build.py
 !/src/
+!/src/startup_helpers.inc
 !/src/**/
 !/src/**/*.c
 !/src/**/*.cpp

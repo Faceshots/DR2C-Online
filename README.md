@@ -8,6 +8,8 @@ Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA
 2. Copy the `Online Mod` folder beside the game's `prog.exe`. Run `Online Mod\Setup Online.cmd`.
 3. Press **Play** in Steam and invite a friend from the title screen. Both players need the same build and mod content.
 
+To update an existing installation, close the game, copy the updated files into your existing `Online Mod` folder, and rerun `Setup Online.cmd` to install the new Steam launcher. The launcher checks all six startup scripts before starting PowerShell. If a script is missing or has changed, restore it from the same download and rerun setup.
+
 Run `Online Mod\Remove Online.cmd` to remove co-op. Online saves live in `Online Mod\Profile`.
 
 ## Implemented
@@ -16,6 +18,16 @@ Run `Online Mod\Remove Online.cmd` to remove co-op. Online saves live in `Online
 - Independent cameras and movement, host-simulated zombies, shared pickups, nearby inventory swaps, and per-NPC follow assignments.
 - Event voting and pause rules, character switching, spectating, and shared run rewards.
 - Local controls and display preferences, host-controlled gameplay settings, and optional Steam Cloud backup for the online profile.
+- A new host can start a multiplayer campaign before completing the solo tutorial. Returning hosts can use **Continue Game** to restore the party and its seat assignments.
+- Consecutive siege extractions now show the mission summary and return the party to the road with its gear and supplies.
+
+## Reconnecting during a run
+
+A returning guest can reclaim their seat on the road, during an event vote, or in a mission. They receive the host's current state, including their room or spectator view. A kicked player cannot reclaim a seat.
+
+The host can set the reconnect wait in multiplayer lobby options. It defaults to 120 seconds and can be increased to 300 seconds in 30-second steps, or set to indefinite. Severe desync pauses play while the guest catches up. Press **Escape** to skip the wait.
+
+If the original host reconnects during the wait, play resumes. If the host's game closes, the original host can start a new lobby and use **Continue Game** from the last checkpoint.
 
 ## Compatibility with other mods
 
@@ -23,8 +35,8 @@ This repository is for Online co-op. The other mod projects will stay private. T
 
 ## Needs work
 
-- Guest audio, effects, and HUD parity. A guest reported a repeating ring in Zombo Town.
-- Longer campaigns, shared save/resume, reconnect recovery, and sustained sieges.
+- Guest field audio, HUD details, visual effects, and revealed skills on the Status screen. Direct clicks on event choices can also miss.
+- Longer campaigns and two-PC Steam verification of reconnects, desync recovery, and repeated siege extractions.
 - More live sessions with three or four players and verification of guest progression across game modes.
 
 ## Build

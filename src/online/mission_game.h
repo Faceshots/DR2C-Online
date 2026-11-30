@@ -98,7 +98,7 @@ template<class Action> static int with_owner(uint8_t *t,Action action){
     if(t[2]==2&&survivor[0]&&survivor[0][4]!=t[4]){
         for(int i=1;i<4;i++)if(survivor[i]&&survivor[i][4]==t[4]){seat=i;break;}
     }
-    if(seat<1||!peers[seat-1].connection||!survivor[seat])return action();
+    if(seat<1||!seats[seat].id||!survivor[seat])return action();
     auto &leader=*(uint8_t**)0x9e20e8;
     auto &view=*(int*)0x9d6294, &pad=*(int*)0x9e223c;
     auto oldLeader=leader;int oldView=view,oldPad=pad;
@@ -124,7 +124,7 @@ static void dialogue_choice(void *handler){
     auto execute=[&]{FN(0x48fa50,void,void*)(handler);return 0;};
     if(!hosting||!active||dialogue_epoch!=epoch||dialogue_seat<1||dialogue_seat>=4){execute();return;}
     auto hero=survivor[dialogue_seat];
-    if(!hero||!peers[dialogue_seat-1].connection||*(int*)(hero+0x148)!=dialogue_character)return;
+    if(!hero||!seats[dialogue_seat].id||*(int*)(hero+0x148)!=dialogue_character)return;
     int previous=FN(0x47d2e0,int,int)(hero[4]);
     with_owner(hero,execute);
     FN(0x47d2e0,int,int)(previous);
@@ -164,7 +164,7 @@ static uint8_t *dialogue_target(uint8_t *hero){
 }
 static void read_human_input(uint8_t *t){
     int seat=active&&hosting?seat_of(t):-1;
-    if(seat<1||!peers[seat-1].connection){FN(0x45ea80,void,uint8_t*)(t);return;}
+    if(seat<1||!seats[seat].id){FN(0x45ea80,void,uint8_t*)(t);return;}
     // Human input can take the follower-AI branch even inside a player
     // update. Supply the same bounded intent fields consumed by human_update.
     auto &p=peers[seat-1];Input v{};
@@ -409,7 +409,7 @@ static bool publish(Peer &p,int seat,int n){
         memcpy(a.values,outbound.actors+i,sizeof(Actor)*a.count);
         ok=send_packet(p,Type::MissionActors,&a,sizeof(a));
     }
-    return ok;
+    return ok&&(!available||check_scene(p,h,last.rows,outbound.actors));
 }
 
 static void set_position(double x,double y,double scale){
@@ -576,7 +576,11 @@ static unsigned living_seats(){
     for(int i=0;i<4;i++)if(seats[i].id&&alive_on_team(character[i]))mask|=1u<<i;
     return mask;
 }
+static void activate_resumed_run();
+static bool resume_pending;
+static int saved_characters_by_seat[4];
 static void seat_tick(){
+    if(resume_pending)activate_resumed_run();
     using namespace mission;
     if(!party_active){
         roster_started=false;remote_living=-1;
@@ -602,12 +606,60 @@ static bool mission_install(){return mission::installed=mission::hook_sites();}
 static void mission_character(int seat,int id){
     if(seat>=0&&seat<4)mission::character[seat]=id;
 }
+// These comments travel only with the host's native save. The unmodified
+// loader ignores them; old saves fall back to the saved team's roster order.
+static const char *saved_owner(int seat){
+    static char line[64];
+    if(!hosting||!party_active||!in_shared_run||seat<0||seat>=4||!seats[seat].id)return "";
+    snprintf(line,sizeof(line),"// dr2c-seat %llu %d",(unsigned long long)seats[seat].id,mission::character[seat]);
+    return line;
+}
+static void resume_saved_run(const char *save){
+    using namespace mission;
+    if(!hosting||!lobby_id||party_active||!save)return;
+    // The loader owns the VM call stack. Read its borrowed string here and
+    // activate the session from the next main-thread tick after it returns.
+    memset(saved_characters_by_seat,0,sizeof(saved_characters_by_seat));
+    for(const char *line=save;line&&*line;){
+        unsigned long long owner=0;int id=0,end=0;
+        if(!strncmp(line,"// dr2c-seat ",13)&&sscanf(line+13,"%20llu %3d%n",&owner,&id,&end)==2&&
+           strchr("\r\n",line[13+end])&&id>0&&id<=255){
+            for(int i=0;i<4;i++)if(owner&&seats[i].id==owner)saved_characters_by_seat[i]=id;
+        }
+        line=strchr(line,'\n');if(line)++line;
+    }
+    resume_pending=true;
+}
+static void activate_resumed_run(){
+    using namespace mission;
+    resume_pending=false;
+    if(!hosting||!lobby_id||party_active)return;
+    read_team();
+    if(std::none_of(road_team,road_team+8,alive_on_team)){joinable(true);return;}
+    memset(character,0,sizeof(character));
+    for(int i=0;i<4;i++){
+        int id=saved_characters_by_seat[i];
+        if(alive_on_team(id)&&std::find(character,character+4,id)==character+4)character[i]=id;
+    }
+    assign_living();roster_started=true;
+    for(int i=0;i<4;i++)if(seats[i].id){
+        seats[i].character={};
+        if(character[i]){
+            const auto loaded=describe(FN(0x428ae0,uint8_t*,int)(character[i]));
+            if(engine_valid(loaded))seats[i].character=loaded;
+        }
+    }
+    party_active=in_shared_run=true;
+    push_roster();eval_local("dr-sample-unlocks");
+    uint8_t activity=2;broadcast(Type::Activity,&activity,1);
+}
 static bool mission_owned(int id){
     if(!hosting||!mission::active||!id)return false;
-    for(int i=1;i<4;i++)if(peers[i-1].connection&&mission::character[i]==id)return true;
+    for(int i=1;i<4;i++)if(seats[i].id&&mission::character[i]==id)return true;
     return false;
 }
 static void mission_reset(){
+    resume_pending=false;
     mission::active=false;mission::clear_view();
     memset(mission::crew,0,sizeof(mission::crew));mission::next_crew=0;
     for(auto &p:peers)memset(p.last_crew,0,sizeof(p.last_crew));
@@ -737,8 +789,9 @@ static void mission_tick(){
         if(entering){active=true;if(!++epoch)++epoch;sent_at=0;memset(appearance,0,sizeof(appearance));}
         reconcile_team(entering);
         panel::refresh();
-        if(panel::freeze())return;
-        if(panel::native_menu()){
+        bool frozen=panel::freeze();
+        if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
+        if(!frozen&&panel::native_menu()){
             panel::background=true;
             FN(0x457500,void,void)();
             panel::background=false;

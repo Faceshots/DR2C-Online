@@ -97,16 +97,30 @@ defer dr-feature-screen
  dr-feature-page 1+ dr-feature-pages < if choice( "NEXT" )choice: dr-feature-next then
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 : dr-feature-remote? 0 10 dr-party-action 2 = 8 34 dr-party-action and ;
+defer dr-recovery-options
+: dr-recovery-warning 0 38 dr-party-action drop dr-recovery-options ;
+: dr-wait-next 1 56 dr-party-action drop dr-recovery-options ;
+: dr-wait-toggle 2 56 dr-party-action drop dr-recovery-options ;
+: dr-recovery-options-screen
+ dr-panel "RECONNECT WAIT" cyoa-title!
+ 0 8 dr-party-label text!
+ choice( 0 6 dr-party-label )choice: dr-recovery-warning
+ choice( "CHANGE WAIT (+30 SECONDS)" )choice: dr-wait-next
+ choice( 0 56 dr-party-action 0= if "[X] WAIT INDEFINITELY" else "[ ] WAIT INDEFINITELY" then )choice: dr-wait-toggle
+ choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
+last to dr-recovery-options
 : dr-multiplayer-settings-screen
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
  "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. The host breaks a tie." +crtext
  0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
  0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
+ 0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
+   choice( "LOBBY OPTIONS" )choice: dr-recovery-options
+ else choice( 0 6 dr-party-label )choice: dr-toggle-join-warning then
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
- choice( 0 6 dr-party-label )choice: dr-toggle-join-warning
  choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
  dr-feature-pages if choice( "FEATURE SETTINGS" )choice: dr-feature-open then
  choice( "BACK" )choice: dr-close back-esc ;

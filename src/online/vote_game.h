@@ -2,7 +2,8 @@ namespace eventvote {
 using namespace drvote;
 static Ballot ballot;
 static uint32_t sequence,last_remote;
-static Open prompt{};
+static Open prompt{},host_prompt{};
+static Text host_parts[34]{};
 static Marks marks{};
 #include "vote_paint.h"
 static int particles;
@@ -232,12 +233,14 @@ static void open_host(){
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
+    host_prompt=o;
     broadcast(Type::VoteOpen,(uint8_t*)&o,sizeof(o));
     for(int i=0;i<o.lines+count;i++){
         Text t{};t.id=o.id;t.index=i;
         if(i<o.lines)memcpy(t.text,text+199*i,std::min<size_t>(199,bytes-199*i));
         else if(!scripted&&!first[0])strcpy(t.text,"OK");
         else clean(t.text,80,first+(i-o.lines)*0x70,79);
+        host_parts[i]=t;
         broadcast(Type::VoteText,(uint8_t*)&t,sizeof(t));
     }
 }
@@ -356,7 +359,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }
     if(p.type==Type::VoteOpen){
         auto o=mission_value<Open>(p);
-        if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||o.seconds<5||o.seconds>60||
+        if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
         prompt=o;last_remote=o.id;return true;
     }
@@ -393,7 +396,7 @@ static void vote_tick(){
     }
     if(!ballot.id)open_host();
     if(!ballot.id)return;
-    ballot.members&=members()&living_seats();
+    ballot.members=members()&living_seats();
     capture();
     decorate_choices();publish_marks();
     auto now=GetTickCount64();
