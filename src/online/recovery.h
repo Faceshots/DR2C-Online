@@ -85,6 +85,7 @@ static void begin_hold(){
 }
 static void end_hold(){
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
+    if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
     recovery::confirmed=0;
 }

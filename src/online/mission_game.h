@@ -378,6 +378,7 @@ static bool publish(Peer &p,int seat,int n){
     const int top=std::clamp(int(std::floor(*(float*)(hero+0x30)/16))-Rows/2,0,std::max(0,std::min(512,height)-Rows));
     Frame h{epoch,frame,int16_t(left),int16_t(top),uint16_t(n),hero[4],uint8_t(watch),uint8_t(watch!=seat),
             uint16_t(std::clamp(width,1,512)),uint16_t(std::clamp(height,1,512))};
+    set_clock(h,*(int*)0x9e20fc,*(int*)0x9d62b8,*(int*)0xa1164c||*(int*)0x9d6394);
     auto &last=published_tiles[seat];
     const bool keyframe=!p.has_view||p.mission_epoch!=epoch||last.room!=h.room;
     h.changed_rows=0;
@@ -422,6 +423,31 @@ static void draw_sprite(int id,int flip){
     if(*(void**)(sprite+0x1c))FN(0x47c460,void,void*,int,int)(sprite,flip,0);
 }
 static unsigned rendered_frames,rendered_tiles,rendered_zombies;
+// Clock glyphs and placement from SicksSens3/death-road-together a697232.
+// Only validated time fields cross the network. The guest builds its own glyph string.
+static void draw_clock(const Frame &frame){
+    if(frame.clock_minute==HiddenClock)return;
+    const int hour=frame.clock_minute/60;
+    char text[24];
+    int length=snprintf(text,sizeof(text),"%d:%02d%c",hour%12?hour%12:12,frame.clock_minute%60/5*5,hour<12?'A':'P');
+    if(frame.clock_day)snprintf(text+length,sizeof(text)-length," L%u",unsigned(frame.clock_day));
+    for(char *c=text;*c;++c){
+        switch(*c){
+            case 'A': *c=char(0xce);break;
+            case 'P': *c=char(0xcf);break;
+            case 'L': *c=char(0xd6);break;
+            case ' ': *c=char(0xc1);break;
+            case ':': *c=char((*(int*)0x7cba40&0x40)?0xc1:0xcd);break;
+            default: *c=char(uint8_t(*c)-0x6d);break;
+        }
+    }
+    const float scale=*(float*)0x4d14ac;
+    set_position(0,0,scale);
+    float width=FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,text);
+    FN(0x409c70,void,double,double)(int(width)/scale*.5+8.,11.);
+    FN(0x409d20,void,float,float,float,float)(.6f,.2f,.2f,1.f);
+    FN(0x474b80,void,const char*,int)(text,1);
+}
 static void spectator_hud(bool paused){
     const float w=FN(0x404e00,float,void)();
     const float native=*(float*)0x4d14ac,ui=native*text_size::scales[text_size::level];
@@ -516,10 +542,13 @@ static void render(){
                 field(model,0x14c)=a.visual;model[0x14e]=a.upper;model[0x153]=a.step;
                 model[0x23a]=a.pose;FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
+                // Death Road Together waits for the look matching this use of the actor slot.
+                const auto &look=residents[a.id];
+                if(!appearance_ready(s.header.epoch,a,look.epoch,look.generation))continue;
                 auto ch=FN(0x428ae0,uint8_t*,int)(255);
                 uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
                 if(a.upper){field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;}
-                else if(a.kind==4){auto &r=residents[a.id];if(r.epoch==s.header.epoch&&r.generation==a.generation)apply_character(ch,r.look,false);}
+                else if(a.kind==4)apply_character(ch,look.look,false);
                 else apply_character(ch,appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character,false);
                 for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
                 *(int*)(model+0x148)=255;model[0x23a]=11;
@@ -527,6 +556,7 @@ static void render(){
             }
         }
     }
+    draw_clock(s.header);
     if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;rendered_tiles=tiles;rendered_zombies=zombies;
