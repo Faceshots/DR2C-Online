@@ -147,6 +147,17 @@ int main(){
     {
         using namespace drmission;
         Receiver r;Frame f{1,1,0,0,2,1,1,0,24,32};TileRow row{};row.number=1;
+        Frame clock=f;
+        set_clock(clock,86460,7,false);CHECK(clock.clock_minute==1&&clock.clock_day==7);
+        set_clock(clock,46800,10000,false);CHECK(clock.clock_minute==780&&!clock.clock_day);
+        set_clock(clock,60,9,true);CHECK(clock.clock_minute==HiddenClock&&!clock.clock_day);
+        set_clock(clock,0,9,false);CHECK(clock.clock_minute==HiddenClock&&!clock.clock_day);
+        clock.clock_day=1;CHECK(!r.begin(clock,1));
+        clock.clock_minute=1441;CHECK(!r.begin(clock,1));
+        clock.clock_minute=1439;clock.clock_day=10000;CHECK(!r.begin(clock,1));
+        Actor npc{};npc.kind=4;npc.generation=3;
+        CHECK(!appearance_ready(2,npc,2,1));CHECK(!appearance_ready(2,npc,1,3));
+        CHECK(appearance_ready(2,npc,2,3));npc.upper=1;CHECK(appearance_ready(2,npc,0,0));
         auto bad_room=f;bad_room.room_columns=0;CHECK(!r.begin(bad_room,1));
         bad_room=f;bad_room.room_rows=513;CHECK(!r.begin(bad_room,1));
         CHECK(!r.begin(f,2));CHECK(r.begin(f,1));CHECK(!r.begin(f,1));

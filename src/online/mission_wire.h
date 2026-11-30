@@ -13,6 +13,7 @@ constexpr int Columns=63, Rows=63, Capacity=599, Batch=10;
 static_assert(Rows<64);
 constexpr uint64_t AllRows=(uint64_t(1)<<Rows)-1;
 #pragma pack(push,1)
+constexpr uint16_t HiddenClock=24*60;
 struct Frame {
     uint32_t epoch, number;
     int16_t left, top;
@@ -20,7 +21,12 @@ struct Frame {
     uint8_t room, seat, spectator;
     uint16_t room_columns,room_rows;
     uint64_t changed_rows=AllRows;
+    uint16_t clock_minute=HiddenClock,clock_day=0;
 };
+inline void set_clock(Frame &frame,int seconds,int day,bool hidden){
+    frame.clock_minute=(hidden||seconds<=0)?HiddenClock:uint16_t((seconds/60)%HiddenClock);
+    frame.clock_day=frame.clock_minute!=HiddenClock&&day>0&&day<=9999?uint16_t(day):0;
+}
 struct TileRow { uint32_t number; uint8_t row; uint16_t sprite[Columns][5]; };
 struct Actor {
     uint16_t id;
@@ -30,6 +36,9 @@ struct Actor {
     uint16_t visual; // prop sprite id, or zombie head and lower body indices
     uint8_t upper, step, pose;
 };
+inline bool appearance_ready(uint32_t epoch,const Actor &actor,uint32_t look_epoch,uint32_t look_generation){
+    return actor.kind!=4||actor.upper||(epoch==look_epoch&&actor.generation==look_generation);
+}
 struct Actors { uint32_t number; uint8_t count; Actor values[Batch]; };
 struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8_t weapon_steps=0; }; // 0 uses native aiming; 1..3600 encode tenths of a degree.
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear};
@@ -62,6 +71,7 @@ struct Receiver {
     bool begin(Frame f,unsigned seat){
         if(pending||!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
+           f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||
            f.left< -Columns||f.top< -Rows||f.left>512||f.top>512)return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
         if((f.changed_rows&~AllRows)||(new_room&&f.changed_rows!=AllRows))return false;
