@@ -620,6 +620,10 @@ static bool restore_guest(Peer &peer){
         for(int i=0;i<current.lines+current.count;i++)
             if(!send_packet(peer,Type::VoteText,&host_parts[i],sizeof(Text)))return false;
         if(marks.id==ballot.id&&!send_packet(peer,Type::VoteMarks,&marks,sizeof(marks)))return false;
+        if(dice::roll.id==ballot.id){
+            auto current_roll=dice::roll;current_roll.elapsed_ms=dice::elapsed();
+            if(!send_packet(peer,Type::VoteRoll,&current_roll,sizeof(current_roll)))return false;
+        }
     }
     return true;
 }

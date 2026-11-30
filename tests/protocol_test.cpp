@@ -195,7 +195,7 @@ int main(){
         CHECK(!valid_menu_command({1,1,OpenMenu,0,0,0}));
         CHECK(!valid_menu_command({0,0,OpenMenu,0,0,0}));
         for(auto t:{Type::MissionFrame,Type::MissionTiles,Type::MissionActors,Type::MissionInput,Type::MissionEnd,
-                    Type::Appearance,Type::Resident,Type::CrewEntry,Type::MenuCommand,Type::MenuState,Type::VoteOpen,Type::VoteText,Type::VotePick,Type::VoteMarks,Type::VoteClose,Type::LobbyRules,Type::StatGain,Type::LivingSeats}){
+                    Type::Appearance,Type::Resident,Type::CrewEntry,Type::MenuCommand,Type::MenuState,Type::VoteOpen,Type::VoteText,Type::VotePick,Type::VoteMarks,Type::VoteRoll,Type::VoteClose,Type::LobbyRules,Type::StatGain,Type::LivingSeats}){
             uint8_t body[MaxPacketBytes]{};size_t n=encode(buf,t,1,seed,body,body_bytes(t));CHECK(n&&decode(buf,n,p));
             for(bool host:{false,true}){
                 Session s;s.begin(host,fp,seed);s.phase=Phase::Ready;memcpy(s.nonce,seed,16);
@@ -218,9 +218,21 @@ int main(){
             rules={Timed,10,0,uint8_t(i),0}; CHECK(rules.valid()==(i>=1&&i<=30));
             rules={Timed,10,0,1,uint8_t(i)}; CHECK(rules.valid()==(i<=6));
         }
+        Open o{5,3,Timed,15,1,7,"Vote"};Marks marks{5,{1,2,-1,-1}};
+        Roll r{5,{0,15,17},2,0};CHECK(valid_roll(r,o,marks));
+        r.id=4;CHECK(!valid_roll(r,o,marks));r.id=5;
+        r.rolls[1]=21;CHECK(!valid_roll(r,o,marks));r.rolls[1]=15;
+        r.elapsed_ms=RollDuration;CHECK(valid_roll(r,o,marks));
+        r.elapsed_ms++;CHECK(!valid_roll(r,o,marks));r.elapsed_ms=0;
+        r.winner=0;CHECK(!valid_roll(r,o,marks));r.winner=1;CHECK(!valid_roll(r,o,marks));r.winner=2;
+        marks.picks[2]=1;CHECK(!valid_roll(r,o,marks));marks.picks[2]=-1;
+        o.mode=Host;CHECK(!valid_roll(r,o,marks));o.mode=First;CHECK(!valid_roll(r,o,marks));
+        uint8_t rolls[8];int samples[]={7,15,15,3,9},k=0;
+        CHECK(roll_off(11,rolls,[&]{return samples[k++];})==3&&k==5&&rolls[2]==0);
+        Ballot empty;empty.count=3;empty.members=3;CHECK(empty.result(100)==0);
         Ballot b;b.members=7;b.count=3;b.deadline=10000;
         CHECK(!b.pick(3,0));CHECK(!b.pick(0,3));CHECK(b.result(9999)==-1);
-        CHECK(b.pick(0,2)&&b.pick(1,1));CHECK(b.result(10000)==2);CHECK(b.pick(2,1));CHECK(b.result(100)==-1);CHECK(b.result(10000)==1);
+        CHECK(b.pick(0,2)&&b.pick(1,1));CHECK(b.result(10000)==Ballot::Tie&&b.tie_mask()==6);CHECK(b.pick(2,1));CHECK(b.result(100)==-1);CHECK(b.result(10000)==1);
         CHECK(b.pick(1,2)&&b.pick(2,2)&&b.result(100)==2);
         b.mode=Host;CHECK(!b.pick(1,2));CHECK(b.result(0)==2);
         b.mode=First;CHECK(b.result(0)==2);
