@@ -112,7 +112,7 @@ last to dr-recovery-options
 : dr-multiplayer-settings-screen
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
- "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. The host breaks a tie." +crtext
+ "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. Tied leaders roll a d20." +crtext
  0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
  0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
  0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if

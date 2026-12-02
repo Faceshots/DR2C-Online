@@ -14,9 +14,10 @@ Run `Online Mod\Remove Online.cmd` to remove co-op. Online saves live in `Online
 
 ## Implemented
 
-- Steam invites, private lobbies, host kick, matching-content checks, and fixed gameplay messages. Joining a lobby never downloads files.
-- Independent cameras and movement, host-simulated zombies, shared pickups, nearby inventory swaps, and per-NPC follow assignments.
-- Event voting and pause rules, character switching, spectating, and shared run rewards.
+- Steam invites, private lobbies, strict Steam Datagram Relay routing (`ICE_Enable = 0`, no direct IP), host kick, matching-content checks, and fixed gameplay messages. Joining a lobby never downloads files.
+- Independent cameras and movement, host-simulated zombies, shared pickups, nearby inventory swaps, per-NPC follow assignments, mission clock, and NPC appearance guards.
+- Event voting with seeded dripping paint tags, animated tied-leader d20 rolls, pause rules, character switching, spectating, and shared run rewards.
+- Low-latency mission networking (Protocol 23): 60 Hz unreliable `PlayerMotion` on a dedicated high-priority lane with 4 Hz idle heartbeat, 20 Hz actor-delta scenes (`MissionActorRemovals` + upserts), shifted `TileCol`/`TileRow` outdoor scrolling, wall-aware guest walk prediction, 3-pose adaptive remote-actor interpolation, instant cosmetic guest attack swing/shot feedback + procedural SFX, a fixed 16-slot human character render cache, host+guest button edge latching with soft-drop preservation, and an off-by-default **F9** numeric-only network debug overlay.
 - Local controls and display preferences, host-controlled gameplay settings, and optional Steam Cloud backup for the online profile.
 - A new host can start a multiplayer campaign before completing the solo tutorial. Returning hosts can use **Continue Game** to restore the party and its seat assignments.
 - Consecutive siege extractions now show the mission summary and return the party to the road with its gear and supplies.
@@ -35,8 +36,8 @@ This repository is for Online co-op. The other mod projects will stay private. T
 
 ## Needs work
 
-- Guest field audio, HUD details, visual effects, and revealed skills on the Status screen. Direct clicks on event choices can also miss.
-- Longer campaigns and two-PC Steam verification of reconnects, desync recovery, and repeated siege extractions.
+- Remaining guest field HUD details (Pause icon, EXIT, field messages, revealed skills on the Status screen) and broader field visual/audio parity beyond instant attack feedback. Direct clicks on event choices can also miss.
+- Longer campaigns and two-PC Steam verification of Protocol 23 networking, reconnects, desync recovery, and repeated siege extractions.
 - More live sessions with three or four players and verification of guest progression across game modes.
 
 ## Build

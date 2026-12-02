@@ -1,6 +1,8 @@
 // Built for the verified 32-bit UVULA executable. Only the host runs the
 // mission. The guest state has no save, AI, RNG, region scripts or map loader.
 #include <cmath>
+#include "walk_prediction.h"
+#include "remote_interpolation.h"
 namespace mission {
 using namespace drmission;
 static bool installed,active;
@@ -39,12 +41,141 @@ static bool install();
 static int focus();
 static void popup(int);
 }
-static uint64_t sent_at,input_at;
+static uint64_t sent_at,sent_at_us,input_at;
 static Receiver replica;
 static Scene outbound;
-struct PublishedTiles {uint8_t room;TileRow rows[Rows];};
+static PlayerMotion visible_motion;
+static WalkPrediction walk_prediction;
+static RemoteInterpolation remote_interpolation;
+static RemotePlayerInterp remote_player_interp;
+static bool prediction_enabled=true,remote_interp_enabled=true;
+static int direction_of(int v){return (v>0)-(v<0);}
+struct MotionAnchor { Actor players[4]; PlayerMotion previous; uint64_t last_sent_us=0; };
+static MotionAnchor anchors[4];
+static uint64_t last_motion_us;
+static unsigned movement_hz=60,scene_hz=20;
+static Input last_input;
+static uint8_t latched_buttons,prev_raw_buttons;
+static int pending_weapon_steps;
+struct PredictedAttack {
+    uint8_t next_seq=0,pending_wire_seq=0,active_seq=0,last_started_seq=0,last_acked_seq=0;
+    bool ranged=false;
+    uint32_t epoch=0;
+    uint8_t room=255;
+    uint64_t started_ms=0,cooldown_until_ms=0;
+};
+static PredictedAttack predicted_attack;
+static unsigned predicted_swings_started,predicted_swings_confirmed,predicted_swings_cancelled;
+static uint64_t edge_refill;
+static unsigned edge_credit=5;
+static uint64_t last_motion_rx_us,motion_bucket_sec[5];
+static uint32_t motion_bucket_max_ms[5];
+static uint64_t scene_rate_start_ms;
+static unsigned scene_rate_accum,measured_scene_hz;
+
+static uint64_t monotonic_us(){
+    static LARGE_INTEGER freq{};
+    if(!freq.QuadPart)QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER now{};
+    if(freq.QuadPart&&QueryPerformanceCounter(&now)){
+        return uint64_t(now.QuadPart/freq.QuadPart)*1000000ull+
+               uint64_t(now.QuadPart%freq.QuadPart)*1000000ull/uint64_t(freq.QuadPart);
+    }
+    return GetTickCount64()*1000ull;
+}
+static uint64_t monotonic_ms(){return monotonic_us()/1000ull;}
+static void reset_net_telemetry(){
+    last_motion_rx_us=0;memset(motion_bucket_sec,0,sizeof(motion_bucket_sec));
+    memset(motion_bucket_max_ms,0,sizeof(motion_bucket_max_ms));
+    scene_rate_start_ms=0;scene_rate_accum=0;measured_scene_hz=0;
+}
+static void record_motion_arrival(uint64_t now_us){
+    if(last_motion_rx_us&&now_us>=last_motion_rx_us){
+        const uint32_t gap_ms=uint32_t(std::min<uint64_t>((now_us-last_motion_rx_us)/1000ull,9999ull));
+        const uint64_t sec=now_us/1000000ull;
+        const size_t idx=size_t(sec%5ull);
+        if(motion_bucket_sec[idx]!=sec){motion_bucket_sec[idx]=sec;motion_bucket_max_ms[idx]=gap_ms;}
+        else if(gap_ms>motion_bucket_max_ms[idx])motion_bucket_max_ms[idx]=gap_ms;
+    }
+    last_motion_rx_us=now_us;
+}
+static uint32_t max_motion_gap_5s_ms(uint64_t now_us){
+    const uint64_t sec=now_us/1000000ull;
+    uint32_t best=0;
+    for(int i=0;i<5;i++){
+        if(motion_bucket_sec[i]&&sec>=motion_bucket_sec[i]&&sec-motion_bucket_sec[i]<5)
+            best=std::max(best,motion_bucket_max_ms[i]);
+    }
+    if(last_motion_rx_us&&now_us>last_motion_rx_us){
+        const uint64_t live_ms=(now_us-last_motion_rx_us)/1000ull;
+        if(live_ms<5000ull)best=std::max(best,uint32_t(live_ms));
+    }
+    return best;
+}
+static void record_scene_rate(uint64_t now_ms){
+    if(!scene_rate_start_ms){scene_rate_start_ms=now_ms;scene_rate_accum=1;return;}
+    ++scene_rate_accum;
+    const uint64_t el=now_ms-scene_rate_start_ms;
+    if(el>=1000){
+        measured_scene_hz=unsigned((scene_rate_accum*1000ull+el/2)/el);
+        scene_rate_start_ms=now_ms;scene_rate_accum=0;
+    }
+}
+
+static bool input_due(const Input &v,bool urgent,uint64_t now){
+    if(now-edge_refill>=150){
+        edge_credit=unsigned(std::min<uint64_t>(5,edge_credit+(now-edge_refill)/150));
+        edge_refill=now-(now-edge_refill)%150;
+    }
+    if(v.epoch==last_input.epoch&&now-input_at<55){
+        if(!urgent||!edge_credit)return false;
+        --edge_credit;
+    }
+    last_input=v;input_at=now;return true;
+}
+struct PublishedTiles {uint8_t room;int16_t left,top;TileRow rows[Rows];};
 static PublishedTiles published_tiles[4];
+struct PublishedActors {uint32_t epoch;uint8_t room;uint16_t count;Actor values[Capacity];};
+static PublishedActors published_actors[4];
+static uint16_t delta_removed[Capacity];
+static Actor delta_upserted[Capacity];
+static TileRow current_tiles[Rows];
 static int sprites(){return FN(0x406960,int,void)();}
+static uint16_t actor_equipped_weapon(uint8_t *t){
+    if(!t||field(t,0x200))return 0;
+    int w=FN(0x45fe70,int,void*)(t);
+    return (w>0&&w<weapon_limit&&w<=1025)?uint16_t(w):0;
+}
+static bool weapon_is_ranged_def(uint16_t wid){
+    if(!wid||wid>=unsigned(weapon_limit))return false;
+    auto *wdef=FN(0x4be5e0,const uint8_t*,int)(wid);
+    return wdef&&*(const uintptr_t*)(wdef+0x1bc)==0x4bf6a0u;
+}
+static unsigned weapon_cooldown_ms(uint16_t wid){
+    if(!wid||wid>=unsigned(weapon_limit))return 250u;
+    auto *wdef=FN(0x4be5e0,const uint8_t*,int)(wid);
+    if(!wdef)return 250u;
+    float f=*(const float*)(wdef+0xd4);
+    return std::isfinite(f)?unsigned(std::clamp<int>(int(f*16.67f+0.5f),180,900)):250u;
+}
+static uint16_t encode_actor_aim(uint8_t *t){
+    float deg=*(float*)(t+0x158);
+    if(!std::isfinite(deg))return 0;
+    int tenths=int(std::lround(deg*10.f));
+    return uint16_t(1+((tenths%3600)+3600)%3600);
+}
+static uint8_t host_survivor_attack_bits(uint8_t *t,int seat){
+    if(!t)return 0;
+    auto *c=FN(0x45c500,uint8_t*,void*)(t);
+    bool alive=c&&*(int*)(c+320)>0&&!t[0x64];
+    bool ranged=FN(0x460890,int,void*)(t)!=0;
+    bool has_ammo=!ranged||field(t,0x200)||FN(0x45ffa0,int,void*)(t)>0;
+    bool swinging=*(int*)(t+0x22c)>0;
+    bool can_atk=alive&&!field(t,0x54)&&!field(t,0x25e)&&!swinging&&has_ammo;
+    uint8_t bits=uint8_t((can_atk?1u:0u)|(swinging?2u:0u)|(ranged?8u:0u));
+    if(seat>0&&seat<4&&peers[seat-1].last_attack_ack&&peers[seat-1].last_attack_accepted)bits|=4u;
+    return bits;
+}
 static uint8_t *thing(int id){return (uint8_t*)0x9632e0+id*0x304;}
 static int seat_of(uint8_t *t){
     for(int i=0;i<4;i++)if(survivor[i]==t)return i;
@@ -78,9 +209,12 @@ static int input_poll(int pad,int mode,float *axes){
         if(active&&hosting&&(panel::opened||!survivor[0])){axes[0]=axes[1]=0;return 0;}
         return FN(0x44c9e0,int,int,int,float*)(pad,mode,axes);
     }
-    const auto &p=peers[polling_seat-1];
+    auto &p=peers[polling_seat-1];
     Input v{};
-    if(p.connection&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350)v=p.input;
+    if(p.connection&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350){
+        v=p.input;v.buttons=uint8_t((v.buttons|p.latch.active_buttons)&7);
+        p.applied_direction=p.direction_sequence;
+    }
     axes[0]=v.x/127.f;axes[1]=v.y/127.f;
     return v.buttons;
 }
@@ -168,7 +302,23 @@ static void read_human_input(uint8_t *t){
     // Human input can take the follower-AI branch even inside a player
     // update. Supply the same bounded intent fields consumed by human_update.
     auto &p=peers[seat-1];Input v{};
-    if(!(panel::view.opened&(1u<<seat))&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350)v=p.input;
+    if(!(panel::view.opened&(1u<<seat))&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350){
+        v=p.input;
+        v.buttons=p.latch.poll_tick_buttons();
+        if(uint8_t aseq=p.latch.consume_attack_seq()){
+            if(v.buttons&1){
+                p.eval_attack_seq=aseq;p.eval_prev_258=field(t,0x258);p.eval_prev_22c=*(int*)(t+0x22c);
+            }else{
+                p.last_attack_ack=aseq;p.last_attack_accepted=false;
+            }
+        }
+        p.applied_direction=p.direction_sequence;
+    }else{
+        p.latch.active_buttons=0;p.latch.latched_presses=0;
+        if(uint8_t aseq=p.latch.consume_attack_seq()){
+            p.last_attack_ack=aseq;p.last_attack_accepted=false;
+        }
+    }
     memcpy(t+0x174,t+0x16c,8);memcpy(t+0x264,t+0x260,4);
     *(uint32_t*)(t+0x260)=v.buttons;
     float x=v.x/127.f,y=v.y/127.f,mag=std::sqrt(x*x+y*y);
@@ -216,6 +366,17 @@ static void read_human_input(uint8_t *t){
 static int follow_link(uint8_t *t,void *tile,int x,int y){
     return with_owner(t,[&]{return FN(0x454b20,int,uint8_t*,void*,int,int)(t,tile,x,y);});
 }
+static void (*native_mission_render)();
+static void draw_net_debug_overlay();
+static void host_mission_render(){
+    if(native_mission_render)native_mission_render();
+    if(net_debug_overlay&&lobby_id){
+        uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
+        draw_net_debug_overlay();
+        memcpy((void*)0x4d10c0,turtle,96);
+        FN(0x47c7d0,void,void)();
+    }
+}
 static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
@@ -253,6 +414,14 @@ static bool hook_sites(){
         FlushInstructionCache(GetCurrentProcess(),(void*)c.address,5);
     }
     while(locked){--locked;DWORD old;VirtualProtect((void*)calls[locked].address,5,protections[locked],&old);}
+    if(ok&&!native_mission_render){
+        auto entry=(void(**)())(0x4d1400+8);
+        DWORD old;
+        if(VirtualProtect(entry,4,PAGE_READWRITE,&old)){
+            native_mission_render=*entry;*entry=host_mission_render;
+            DWORD tmp;VirtualProtect(entry,4,old,&tmp);
+        }
+    }
     return ok;
 }
 static int16_t coordinate(uint8_t *t,int offset){
@@ -288,7 +457,9 @@ static void find_survivors(){
 static void assign_living(){
     auto team=road_team;
     for(int i=0;i<4;i++)if(!seats[i].id||!alive_on_team(character[i])){
-        if(i&&character[i]){peers[i-1].input={};peers[i-1].input_at=0;}
+        if(i&&character[i]){
+            auto &p=peers[i-1];p.latch.reset();p.input={};p.input_at=0;
+        }
         character[i]=0;
     }
     // Reserve all surviving owners before assigning any vacant seat.
@@ -336,6 +507,9 @@ static int collect(){
             int seat=seat_of(t);int ch=*(int*)(t+0x148);if(ch<1||ch>255)continue;
             auto c=FN(0x428ae0,uint8_t*,int)(ch);
             a.kind=seat>=0?1:4;a.seat=seat>=0?seat:0;a.step=std::min<unsigned>(2,t[0x152]);
+            a.weapon=actor_equipped_weapon(t);
+            a.aim_angle=encode_actor_aim(t);
+            a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
             if(field(c,0x96)){
                 unsigned bank=field(c,0x96),body=field(c,0xbc);
                 if(!pet_valid(bank,body))continue;
@@ -360,9 +534,78 @@ static int collect(){
     }
     return n;
 }
+static void anchor_players(int seat,const Frame &h,int count){
+    auto &a=anchors[seat];
+    const uint64_t prev_sent_us=a.last_sent_us;
+    uint8_t prev_ack[4]{},prev_state[4]{};
+    const bool same_scene=(a.previous.epoch==h.epoch&&a.previous.room==h.room);
+    if(same_scene){
+        memcpy(prev_ack,a.previous.attack_ack,sizeof(prev_ack));
+        memcpy(prev_state,a.previous.attack_state,sizeof(prev_state));
+    }
+    a={};a.last_sent_us=same_scene?prev_sent_us:0;
+    a.previous.epoch=h.epoch;a.previous.frame=h.number;a.previous.room=h.room;a.previous.input_ack=h.input_ack;
+    for(int i=0;i<count;i++){
+        const Actor &v=outbound.actors[i];
+        if(v.kind!=1||v.room!=h.room)continue;
+        a.players[v.seat]=v;a.previous.mask|=uint8_t(1u<<v.seat);
+        a.previous.positions[v.seat]={v.x,v.y,v.z};
+        a.previous.anim[v.seat]=uint8_t((v.facing&1u)|(std::min<unsigned>(2,v.step)<<1));
+        a.previous.weapon[v.seat]=v.weapon;
+        // Preserve last sent attack_ack/attack_state (not carried in Frame/Actors) so send_positions()
+        // always detects changes that happen on a publish() tick and delivers them immediately!
+        a.previous.attack_ack[v.seat]=prev_ack[v.seat];
+        a.previous.attack_state[v.seat]=prev_state[v.seat];
+    }
+}
+static void send_positions(){
+    const uint64_t now_us=monotonic_us();
+    for(int seat=1;seat<4;seat++){
+        auto &p=peers[seat-1];auto &a=anchors[seat];
+        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||a.previous.frame!=frame||p.mission_epoch!=epoch)continue;
+        PlayerMotion m=a.previous;m.mask=0;memset(m.anim,0,sizeof(m.anim));
+        memset(m.weapon,0,sizeof(m.weapon));memset(m.attack_ack,0,sizeof(m.attack_ack));memset(m.attack_state,0,sizeof(m.attack_state));
+        m.input_ack=p.applied_direction;
+        for(int i=0;i<4;i++){
+            auto t=survivor[i];const auto &v=a.players[i];
+            if(!v.id||!t||t!=thing(v.id)||field(t,0)!=v.id||t[4]!=m.room||
+               (life[v.id]?life[v.id]:1)!=v.generation)continue;
+            m.mask|=uint8_t(1u<<i);
+            m.positions[i]={coordinate(t,0x2c),coordinate(t,0x30),coordinate(t,0x34)};
+            m.anim[i]=uint8_t((t[8]!=0?1u:0u)|(std::min<unsigned>(2,t[0x152])<<1));
+            m.weapon[i]=actor_equipped_weapon(t);
+            if(i>0)m.attack_ack[i]=peers[i-1].last_attack_ack;
+            m.attack_state[i]=host_survivor_attack_bits(t,i);
+        }
+        const bool changed=memcmp(&m,&a.previous,sizeof(m))!=0;
+        const bool heartbeat=now_us>=a.last_sent_us+250000ull; // ~4 Hz idle heartbeat so a lost final stop never drifts
+        if(!m.mask||(!changed&&!heartbeat))continue;
+        SteamNetConnectionRealTimeStatus_t status{};
+        SteamNetConnectionRealTimeLaneStatus_t lanes[2]{};
+        if(sockets&&(sockets->GetConnectionRealTimeStatus(p.connection,&status,2,lanes)!=k_EResultOK||
+                     lanes[0].m_usecQueueTime>=100000))continue;
+        if(send_unreliable_motion(p,m)){a.previous=m;a.last_sent_us=now_us;}
+        else close_connection(p,"Player position send failed");
+    }
+}
+static Actor display_actor(const Actor &a){
+    Actor v=a;
+    if(a.kind==1&&visible_motion.frame>=replica.shown.header.number&&visible_motion.epoch==replica.shown.header.epoch&&
+       visible_motion.room==a.room&&(visible_motion.mask&(1u<<a.seat))){
+        const auto &p=visible_motion.positions[a.seat];v.x=p.x;v.y=p.y;v.z=p.z;
+        v.facing=visible_motion.anim[a.seat]&1u;v.step=visible_motion.anim[a.seat]>>1;
+        v.weapon=visible_motion.weapon[a.seat];
+        if(visible_motion.attack_state[a.seat]&2u)v.swing_ticks=std::max<uint8_t>(v.swing_ticks,8);
+        else v.swing_ticks=0;
+    }
+    return v;
+}
 static bool end_view(Peer &p){
     if(!p.has_view)return true;
-    p.has_view=false;p.input={};p.input_at=0;
+    int seat=int(&p-peers)+1;
+    if(seat>=1&&seat<4)published_actors[seat]={};
+    p.has_view=false;p.latch.reset();p.input={};p.input_at=0;
+    p.eval_attack_seq=0;p.last_attack_ack=0;p.pending_attack_ticks=0;p.last_attack_accepted=false;
     return send_packet(p,Type::MissionEnd,&p.mission_epoch,sizeof(p.mission_epoch));
 }
 static bool publish(Peer &p,int seat,int n){
@@ -378,36 +621,120 @@ static bool publish(Peer &p,int seat,int n){
     const int top=std::clamp(int(std::floor(*(float*)(hero+0x30)/16))-Rows/2,0,std::max(0,std::min(512,height)-Rows));
     Frame h{epoch,frame,int16_t(left),int16_t(top),uint16_t(n),hero[4],uint8_t(watch),uint8_t(watch!=seat),
             uint16_t(std::clamp(width,1,512)),uint16_t(std::clamp(height,1,512))};
+    h.input_ack=p.applied_direction;
+    set_clock(h,*(int*)0x9e20fc,*(int*)0x9d62b8,*(int*)0xa1164c||*(int*)0x9d6394);
     auto &last=published_tiles[seat];
     const bool keyframe=!p.has_view||p.mission_epoch!=epoch||last.room!=h.room;
-    h.changed_rows=0;
+    if(!keyframe&&(h.left!=last.left||h.top!=last.top))
+        shift_tiles(last.rows,h.left-last.left,h.top-last.top,UnknownTileSprite);
+    h.changed_rows=0;h.changed_cols=0;
     auto base=*(uint8_t**)0x86ca3c;
     auto tileAtlas=**(uint8_t***)0x4d14b0;
     int tileBase=int(((uintptr_t)tileAtlas-(uintptr_t)base)/32),limit=sprites();
+    uint64_t diff[Rows]{};
+    uint64_t row_mask=0,col_mask=0;
     for(int y=0;y<Rows;y++){
-        TileRow r{};r.number=frame;r.row=y;
+        TileRow &r=current_tiles[y];r={};r.number=frame;r.row=uint8_t(y);
         for(int x=0;x<Columns;x++)if(left+x>=0&&left+x<width&&top+y>=0&&top+y<height){
             auto tile=FN(0x47d730,uint8_t*,int,int)(left+x,top+y);
+            if(FN(0x4b9360,int,const uint8_t*,int)(tile,6))r.solid|=uint64_t(1)<<x;
             for(int layer=0;layer<5;layer++){
                 auto data=tile+10*layer;int index=int16_t(field(data,2));
                 int sprite=tileBase+index+data[4];
                 if(index>0&&sprite>0&&sprite<limit)r.sprite[x][layer]=sprite;
             }
         }
-        if(keyframe||memcmp(last.rows[y].sprite,r.sprite,sizeof(r.sprite))){
-            h.changed_rows|=uint64_t(1)<<y;
-            last.rows[y]=r;
+        if(!keyframe){
+            uint64_t row_diff=r.solid^last.rows[y].solid;
+            for(int x=0;x<Columns;x++){
+                if(memcmp(last.rows[y].sprite[x],r.sprite[x],sizeof(r.sprite[x])))
+                    row_diff|=uint64_t(1)<<x;
+            }
+            diff[y]=row_diff;
+            if(row_diff){row_mask|=uint64_t(1)<<y;col_mask|=row_diff;}
         }
     }
     FN(0x47d2e0,int,int)(old);
+    if(keyframe){
+        h.changed_rows=AllRows;h.changed_cols=0;
+    }else if(row_mask){
+        uint64_t hybrid_rows=0,hybrid_cols=0;
+        for(int y=0;y<Rows;y++){
+            if(__builtin_popcountll(diff[y])>4)hybrid_rows|=uint64_t(1)<<y;
+            else hybrid_cols|=diff[y];
+        }
+        const int n_rows=__builtin_popcountll(row_mask);
+        const int n_cols=__builtin_popcountll(col_mask);
+        const int n_hybrid=__builtin_popcountll(hybrid_rows)+__builtin_popcountll(hybrid_cols);
+        if(n_rows<=n_cols&&n_rows<=n_hybrid){h.changed_rows=row_mask;h.changed_cols=0;}
+        else if(n_cols<=n_hybrid){h.changed_rows=0;h.changed_cols=col_mask;}
+        else{h.changed_rows=hybrid_rows;h.changed_cols=hybrid_cols;}
+    }
+    // Mirror the exact row-then-column application order performed by Receiver.
+    for(int y=0;y<Rows;y++)if(h.changed_rows&(uint64_t(1)<<y))last.rows[y]=current_tiles[y];
+    for(int x=0;x<Columns;x++)if(h.changed_cols&(uint64_t(1)<<x)){
+        const uint64_t bit=uint64_t(1)<<x;
+        for(int y=0;y<Rows;y++){
+            memcpy(last.rows[y].sprite[x],current_tiles[y].sprite[x],sizeof(current_tiles[y].sprite[x]));
+            if(current_tiles[y].solid&bit)last.rows[y].solid|=bit;
+            else last.rows[y].solid&=~bit;
+        }
+    }
+    auto &pa=published_actors[seat];
+    const bool actor_keyframe=keyframe||p.repairing_scene||pa.epoch!=epoch||pa.room!=h.room||!pa.count;
+    unsigned rem_n=0,ups_n=0;
+    if(actor_keyframe){
+        h.actor_delta=0;h.removed_count=0;h.upserted_count=0;
+    }else{
+        unsigned pi=0,ci=0;
+        while(pi<pa.count||ci<unsigned(n)){
+            if(pi<pa.count&&(ci>=unsigned(n)||pa.values[pi].id<outbound.actors[ci].id)){
+                delta_removed[rem_n++]=pa.values[pi++].id;
+            }else if(ci<unsigned(n)&&(pi>=pa.count||outbound.actors[ci].id<pa.values[pi].id)){
+                delta_upserted[ups_n++]=outbound.actors[ci++];
+            }else{
+                if(memcmp(&pa.values[pi],&outbound.actors[ci],sizeof(Actor))!=0)
+                    delta_upserted[ups_n++]=outbound.actors[ci];
+                ++pi;++ci;
+            }
+        }
+        h.actor_delta=1;h.removed_count=uint16_t(rem_n);h.upserted_count=uint16_t(ups_n);
+    }
     bool ok=send_packet(p,Type::MissionFrame,&h,sizeof(h));
     for(int y=0;y<Rows&&ok;y++)if(h.changed_rows&(uint64_t(1)<<y))
         ok=send_packet(p,Type::MissionTiles,&last.rows[y],sizeof(TileRow));
-    last.room=h.room;p.mission_epoch=epoch;p.has_view=true;
-    for(int i=0;i<n&&ok;i+=Batch){
-        Actors a{};a.number=frame;a.count=std::min(n-i,Batch);
-        memcpy(a.values,outbound.actors+i,sizeof(Actor)*a.count);
-        ok=send_packet(p,Type::MissionActors,&a,sizeof(a));
+    for(int x=0;x<Columns&&ok;x++)if(h.changed_cols&(uint64_t(1)<<x)){
+        TileCol c{};c.number=frame;c.col=uint8_t(x);
+        const uint64_t bit=uint64_t(1)<<x;
+        for(int y=0;y<Rows;y++){
+            memcpy(c.sprite[y],last.rows[y].sprite[x],sizeof(c.sprite[y]));
+            if(last.rows[y].solid&bit)c.solid|=uint64_t(1)<<y;
+        }
+        ok=send_packet(p,Type::MissionTileCol,&c,sizeof(TileCol));
+    }
+    last.room=h.room;last.left=h.left;last.top=h.top;p.mission_epoch=epoch;p.has_view=true;
+    if(h.actor_delta){
+        for(unsigned i=0;i<rem_n&&ok;i+=RemovalBatch){
+            ActorRemovals rem{};rem.number=frame;rem.count=uint8_t(std::min<unsigned>(rem_n-i,RemovalBatch));
+            memcpy(rem.ids,delta_removed+i,sizeof(uint16_t)*rem.count);
+            ok=send_packet(p,Type::MissionActorRemovals,&rem,sizeof(rem));
+        }
+        for(unsigned i=0;i<ups_n&&ok;i+=Batch){
+            Actors a{};a.number=frame;a.count=uint8_t(std::min<unsigned>(ups_n-i,Batch));
+            memcpy(a.values,delta_upserted+i,sizeof(Actor)*a.count);
+            ok=send_packet(p,Type::MissionActors,&a,sizeof(a));
+        }
+    }else{
+        for(int i=0;i<n&&ok;i+=Batch){
+            Actors a{};a.number=frame;a.count=uint8_t(std::min(n-i,Batch));
+            memcpy(a.values,outbound.actors+i,sizeof(Actor)*a.count);
+            ok=send_packet(p,Type::MissionActors,&a,sizeof(a));
+        }
+    }
+    if(ok){
+        pa.epoch=epoch;pa.room=h.room;pa.count=uint16_t(n);
+        memcpy(pa.values,outbound.actors,sizeof(Actor)*n);
+        anchor_players(seat,h,n);
     }
     return ok&&(!available||check_scene(p,h,last.rows,outbound.actors));
 }
@@ -422,6 +749,118 @@ static void draw_sprite(int id,int flip){
     if(*(void**)(sprite+0x1c))FN(0x47c460,void,void*,int,int)(sprite,flip,0);
 }
 static unsigned rendered_frames,rendered_tiles,rendered_zombies;
+constexpr int CacheFirstSlot=220,CacheSlots=16;
+struct HumanCacheKey {
+    uint32_t epoch=0,generation=0;
+    uint16_t actor_id=0,visual=0,weapon=0;
+    uint8_t room=255,kind=0,seat=255,upper=0;
+    Character look{};
+};
+struct HumanCacheEntry { bool valid=false; uint64_t used=0; HumanCacheKey key{}; };
+static HumanCacheEntry char_cache[CacheSlots];
+static uint8_t saved_cache_slots[CacheSlots][0x2e0];
+static bool cache_slots_saved,char_cache_enabled=true;
+static uint64_t char_cache_hits,char_cache_misses,char_cache_tick;
+static void invalidate_char_cache(){for(auto &e:char_cache)e={};}
+static void restore_char_cache(){
+    invalidate_char_cache();
+    if(!cache_slots_saved)return;
+    for(int i=0;i<CacheSlots;i++)memcpy(FN(0x428ae0,uint8_t*,int)(CacheFirstSlot+i),saved_cache_slots[i],0x2e0);
+    cache_slots_saved=false;
+}
+static int acquire_human_cache_slot(const HumanCacheKey &key){
+    if(!cache_slots_saved){
+        for(int i=0;i<CacheSlots;i++)memcpy(saved_cache_slots[i],FN(0x428ae0,uint8_t*,int)(CacheFirstSlot+i),0x2e0);
+        cache_slots_saved=true;
+    }
+    int idx=-1;
+    for(int i=0;i<CacheSlots;i++)if(char_cache[i].valid&&char_cache[i].key.actor_id==key.actor_id){idx=i;break;}
+    if(idx<0){
+        for(int i=0;i<CacheSlots;i++)if(!char_cache[i].valid){idx=i;break;}
+    }
+    if(idx<0){
+        idx=0;
+        for(int i=1;i<CacheSlots;i++)if(char_cache[i].used<char_cache[idx].used)idx=i;
+    }
+    auto &e=char_cache[idx];
+    if(e.valid&&!memcmp(&e.key,&key,sizeof(key))){
+        e.used=++char_cache_tick;++char_cache_hits;
+        return CacheFirstSlot+idx;
+    }
+    auto ch=FN(0x428ae0,uint8_t*,int)(CacheFirstSlot+idx);
+    memset(ch,0,0x2e0);
+    if(key.upper){field(ch,0x96)=key.upper;field(ch,0xbc)=key.visual;}
+    else apply_character(ch,key.look,false);
+    for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1.f;
+    *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=key.weapon;
+    e.valid=true;e.used=++char_cache_tick;e.key=key;++char_cache_misses;
+    return CacheFirstSlot+idx;
+}
+// Clock glyphs and placement from SicksSens3/death-road-together a697232.
+// Only validated time fields cross the network. The guest builds its own glyph string.
+static void draw_clock(const Frame &frame){
+    if(frame.clock_minute==HiddenClock)return;
+    const int hour=frame.clock_minute/60;
+    char text[24];
+    int length=snprintf(text,sizeof(text),"%d:%02d%c",hour%12?hour%12:12,frame.clock_minute%60/5*5,hour<12?'A':'P');
+    if(frame.clock_day)snprintf(text+length,sizeof(text)-length," L%u",unsigned(frame.clock_day));
+    for(char *c=text;*c;++c){
+        switch(*c){
+            case 'A': *c=char(0xce);break;
+            case 'P': *c=char(0xcf);break;
+            case 'L': *c=char(0xd6);break;
+            case ' ': *c=char(0xc1);break;
+            case ':': *c=char((*(int*)0x7cba40&0x40)?0xc1:0xcd);break;
+            default: *c=char(uint8_t(*c)-0x6d);break;
+        }
+    }
+    const float scale=*(float*)0x4d14ac;
+    set_position(0,0,scale);
+    float width=FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,text);
+    FN(0x409c70,void,double,double)(int(width)/scale*.5+8.,11.);
+    FN(0x409d20,void,float,float,float,float)(.6f,.2f,.2f,1.f);
+    FN(0x474b80,void,const char*,int)(text,1);
+}
+static void draw_net_debug_overlay(){
+    // Numbers-only network telemetry (toggled with F9). Never display IP/relay
+    // addresses, POP IDs, connection descriptions, Steam names, or SteamIDs.
+    SteamNetConnectionRealTimeStatus_t status{};
+    SteamNetConnectionRealTimeLaneStatus_t lanes[2]{};
+    bool have_status=false;
+    uint32_t total_soft_drops=0;
+    if(hosting){
+        for(const auto &p:peers)total_soft_drops+=p.soft_dropped_inputs;
+        for(const auto &p:peers)if(p.connection&&p.session.phase==drnet::Phase::Ready&&sockets){
+            if(sockets->GetConnectionRealTimeStatus(p.connection,&status,2,lanes)==k_EResultOK){have_status=true;break;}
+        }
+    }else if(peers[0].connection&&sockets){
+        have_status=sockets->GetConnectionRealTimeStatus(peers[0].connection,&status,2,lanes)==k_EResultOK;
+    }
+    const uint64_t now_us=monotonic_us();
+    const int ping=have_status?status.m_nPing:0;
+    const int ql=have_status&&status.m_flConnectionQualityLocal>=0.f?int(status.m_flConnectionQualityLocal*100.f+.5f):-1;
+    const int qr=have_status&&status.m_flConnectionQualityRemote>=0.f?int(status.m_flConnectionQualityRemote*100.f+.5f):-1;
+    const int64_t max_q_us=have_status?std::max<int64_t>(lanes[0].m_usecQueueTime,lanes[1].m_usecQueueTime):0;
+    const double qms=double(max_q_us)/1000.0;
+    const int out_bps=have_status?int(status.m_flOutBytesPerSec+.5f):0;
+    const int in_bps=have_status?int(status.m_flInBytesPerSec+.5f):0;
+    const int pend_r=have_status?std::max(status.m_cbPendingReliable,lanes[0].m_cbPendingReliable+lanes[1].m_cbPendingReliable):0;
+    const int pend_u=have_status?std::max(status.m_cbPendingUnreliable,lanes[0].m_cbPendingUnreliable+lanes[1].m_cbPendingUnreliable):0;
+    const uint32_t mgap=max_motion_gap_5s_ms(now_us);
+    const unsigned sc_hz=measured_scene_hz;
+    const uint32_t idly=uint32_t(remote_interp_enabled?remote_interpolation.current_delay_ms():0);
+    char lines[3][96];
+    snprintf(lines[0],sizeof(lines[0]),"PING:%dMS Q:%d/%d%% QT:%.1fMS",ping,ql,qr,qms);
+    snprintf(lines[1],sizeof(lines[1]),"IO:%d/%d B/S PR:%d PU:%d",out_bps,in_bps,pend_r,pend_u);
+    snprintf(lines[2],sizeof(lines[2]),"MG5S:%uMS SC:%uHZ ID:%uMS DR:%u",mgap,sc_hz,idly,total_soft_drops);
+    const float native=*(float*)0x4d14ac;
+    const float scale=std::max(1.f,native*.75f);
+    for(int i=0;i<3;i++){
+        set_position(8.f*native,(24.f+i*9.f)*native,scale);
+        FN(0x409d20,void,float,float,float,float)(.85f,1.f,.85f,1.f);
+        FN(0x474b80,void,const char*,int)(lines[i],0);
+    }
+}
 static void spectator_hud(bool paused){
     const float w=FN(0x404e00,float,void)();
     const float native=*(float*)0x4d14ac,ui=native*text_size::scales[text_size::level];
@@ -487,6 +926,17 @@ static void render(){
     const Actor *hero=nullptr;
     for(int i=0;i<s.header.count;i++)if(s.actors[i].kind==1&&s.actors[i].seat==s.header.seat)hero=&s.actors[i];
     if(!hero)return;
+    const Actor raw_camera=display_actor(*hero);
+    const auto &header=s.header;
+    const uint32_t ack=visible_motion.frame>=header.number&&visible_motion.epoch==header.epoch?
+        visible_motion.input_ack:header.input_ack;
+    const uint64_t now_ms=monotonic_ms();
+    const bool walking=prediction_enabled&&!hold_since&&!peers[0].repairing_scene&&!panel::opened&&!panel::freeze()&&!vote_showing();
+    const Actor camera=walk_prediction.draw(raw_camera,s,ack,walking,now_ms);
+    const bool interp_active=remote_interp_enabled&&!hold_since&&!peers[0].repairing_scene&&!panel::freeze()&&!vote_showing();
+    if(interp_active)remote_interpolation.commit(s,now_ms);
+    else remote_interpolation.reset();
+    hero=&camera;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
     const float scale=replica_scale(w,h);
     replica_pan(*hero,w,h,scale);
@@ -506,7 +956,8 @@ static void render(){
         }
         if(layer!=3)continue;
         for(int i=0;i<s.header.count;i++){
-            const auto &a=s.actors[i];if(a.room!=hero->room)continue;
+            const auto &raw=s.actors[i];if(raw.room!=hero->room)continue;
+            const auto a=raw.id==hero->id?camera:(raw.kind==1?remote_player_interp.draw(display_actor(raw),s.header.epoch,interp_active,now_ms):remote_interpolation.draw(raw,s,interp_active,now_ms));
             set_position(ox+a.x*.25f*scale,oy+(a.y-a.z)*.25f*scale,scale);
             if(a.kind==3){draw_sprite(a.visual,a.facing);continue;}
             // Construct only local renderer inputs. Never deserialize native structures.
@@ -516,23 +967,76 @@ static void render(){
                 field(model,0x14c)=a.visual;model[0x14e]=a.upper;model[0x153]=a.step;
                 model[0x23a]=a.pose;FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
-                auto ch=FN(0x428ae0,uint8_t*,int)(255);
-                uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
-                if(a.upper){field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;}
-                else if(a.kind==4){auto &r=residents[a.id];if(r.epoch==s.header.epoch&&r.generation==a.generation)apply_character(ch,r.look,false);}
-                else apply_character(ch,appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character,false);
-                for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
-                *(int*)(model+0x148)=255;model[0x23a]=11;
-                FN(0x461a10,void,void*,int)(model,0);memcpy(ch,original,sizeof(original));
+                // Death Road Together waits for the look matching this use of the actor slot.
+                const auto &look=residents[a.id];
+                if(!appearance_ready(s.header.epoch,a,look.epoch,look.generation))continue;
+                const uint16_t eff_weapon=(!a.upper&&a.weapon&&a.weapon<unsigned(weapon_limit))?a.weapon:0;
+                model[0x23a]=eff_weapon?0:11;
+                if(eff_weapon){
+                    uint16_t aim_enc=a.aim_angle;
+                    if(raw.id==hero->id&&!s.header.spectator){
+                        if(uint16_t local_aim=pointer_angle())aim_enc=local_aim;
+                    }
+                    float deg=aim_enc?(aim_enc-1)*.1f:(a.facing?180.f:0.f);
+                    if(deg>180.f)deg-=360.f;
+                    *(float*)(model+0x158)=deg;*(float*)(model+0x15c)=deg;*(float*)(model+0x164)=deg;
+                    float swing_progress=0.f;bool swing_ranged=false;
+                    if(raw.id==hero->id&&!s.header.spectator){
+                        if(predicted_attack.active_seq&&predicted_attack.epoch==s.header.epoch&&predicted_attack.room==a.room&&now_ms>=predicted_attack.started_ms){
+                            const uint64_t el=now_ms-predicted_attack.started_ms;
+                            if(el<220){swing_progress=float(el)/220.f;swing_ranged=predicted_attack.ranged;}
+                            else predicted_attack.active_seq=0;
+                        }
+                    }else if(a.swing_ticks>0){
+                        swing_progress=float(16-std::min<int>(15,a.swing_ticks))/15.f;
+                        swing_ranged=weapon_is_ranged_def(eff_weapon);
+                    }
+                    if(swing_progress>0.f){
+                        if(!swing_ranged){
+                            model[0x208]=1;
+                            const float arc=std::sin(swing_progress*3.14159265f);
+                            *(float*)(model+0x218)=(a.facing?-95.f:95.f)*arc;
+                            *(float*)(model+0x21c)=4.f*arc;
+                        }else{
+                            const float kick=1.f-swing_progress;
+                            *(float*)(model+0x21c)=-3.5f*kick;
+                            *(float*)(model+0x218)=(a.facing?10.f:-10.f)*kick;
+                        }
+                    }
+                }
+                if(char_cache_enabled){
+                    HumanCacheKey key{};
+                    key.epoch=s.header.epoch;key.generation=a.generation;
+                    key.actor_id=a.id;key.visual=a.visual;key.weapon=eff_weapon;
+                    key.room=a.room;key.kind=a.kind;key.seat=a.seat;key.upper=a.upper;
+                    if(!a.upper)key.look=a.kind==4?look.look:(appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character);
+                    *(int*)(model+0x148)=acquire_human_cache_slot(key);
+                    FN(0x461a10,void,void*,int)(model,0);
+                }else{
+                    auto ch=FN(0x428ae0,uint8_t*,int)(255);
+                    uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
+                    if(a.upper){field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;}
+                    else if(a.kind==4)apply_character(ch,look.look,false);
+                    else apply_character(ch,appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character,false);
+                    for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
+                    *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
+                    *(int*)(model+0x148)=255;
+                    FN(0x461a10,void,void*,int)(model,0);memcpy(ch,original,sizeof(original));
+                }
             }
         }
     }
+    draw_clock(s.header);
     if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
+    if(net_debug_overlay)draw_net_debug_overlay();
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;rendered_tiles=tiles;rendered_zombies=zombies;
 
 }
-static void (*guest_state[])()={nullptr,nullptr,render,nullptr};
+static void guest_update(){
+    FN(0x4affe0,void,void)();
+}
+static void (*guest_state[])()={nullptr,guest_update,render,nullptr};
 static bool replica_control(){
     return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&
            !panel::opened&&!vote_showing()&&state()==(int)(uintptr_t)guest_state;
@@ -559,7 +1063,20 @@ static void cycle_weapon(uint8_t *actor,int steps){
     });
     FN(0x47d2e0,int,int)(previous);
 }
+static void apply_pending_weapon(Peer &p,int seat,uint64_t now_ms){
+    if(!p.latch.pending_weapon_steps||panel::freeze()||!survivor[seat]||*(int*)(survivor[seat]+0x148)!=character[seat])return;
+    if(p.last_weapon_at&&now_ms<p.last_weapon_at+80)return;
+    const int steps=p.latch.pending_weapon_steps;
+    p.latch.pending_weapon_steps=0;p.last_weapon_at=now_ms;
+    cycle_weapon(survivor[seat],steps);
+}
 static void clear_view(){
+    restore_char_cache();
+    walk_prediction={};remote_interpolation.reset();remote_player_interp.reset();visible_motion={};last_input={};
+    reset_net_telemetry();
+    latched_buttons=0;prev_raw_buttons=0;pending_weapon_steps=0;
+    predicted_attack={};predicted_swings_started=predicted_swings_confirmed=predicted_swings_cancelled=0;
+    input_at=0;sent_at_us=0;last_motion_us=0;edge_credit=5;edge_refill=GetTickCount64();
     pan_x=pan_y=0;pan_room=-1;dr_clear_mouse_buttons();
     bool exit_replica=game_mode&&!hosting&&
         (state()==(int)(uintptr_t)guest_state||panel::native_menu());
@@ -667,6 +1184,7 @@ static void mission_reset(){
     memset(mission::survivor,0,sizeof(mission::survivor));
     memset(mission::appearance,0,sizeof(mission::appearance));
     memset(mission::residents,0,sizeof(mission::residents));
+    memset(mission::published_actors,0,sizeof(mission::published_actors));
     mission::switch_requested=false;mission::roster_started=false;mission::remote_living=-1;
 }
 static void cycle_survivor(int seat){
@@ -703,7 +1221,7 @@ static bool mission_cycle_key(){
     return false;
 }
 template<typename T> static T mission_value(const drnet::Packet &p){T v;memcpy(&v,p.body,sizeof(v));return v;}
-static bool mission_receive(Peer &p,const drnet::Packet &packet){
+static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_dropped){
     using namespace mission;
     if(!game_mode||!installed)return false;
     if(packet.type==Type::LivingSeats){
@@ -716,11 +1234,19 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet){
         if(!hosting||!valid_input(v)||(v.aim&&!dr_mouse_enabled())||(v.weapon_steps&&!dr_wheel_available())||!p.mission_epoch||v.epoch>p.mission_epoch)return false;
         if(active&&alive_on_team(character[1+(&p-peers)])&&p.has_view&&v.epoch==epoch&&!vote_showing()&&panel::in_mission()&&!(panel::view.opened&(1u<<(1+(&p-peers))))){
             int seat=int(&p-peers)+1;
-            if(v.buttons&8)cycle_survivor(seat);
-            else if(v.weapon_steps&&!panel::freeze()&&survivor[seat]&&*(int*)(survivor[seat]+0x148)==character[seat])
-                cycle_weapon(survivor[seat],v.weapon_steps);
-            v.weapon_steps=0; // Apply each reliable input once, never during held-input polling.
-            v.buttons&=7;p.input=v;p.input_at=GetTickCount64();
+            const uint64_t now_ms=monotonic_ms();
+            const bool had_edge=p.latch.receive(v,soft_dropped,packet.seq,p.direction_sequence);
+            if(v.attack_seq)p.pending_attack_ticks=0;
+            p.input=p.latch.input;
+            if(p.latch.consume_tab()&&(!p.last_switch_at||now_ms>=p.last_switch_at+250)){
+                p.last_switch_at=now_ms;
+                cycle_survivor(seat);
+            }
+            if(p.latch.pending_weapon_steps&&!panel::freeze())
+                apply_pending_weapon(p,seat,now_ms);
+            if(!soft_dropped||had_edge)p.input_at=GetTickCount64();
+        }else if(v.attack_seq){
+            p.last_attack_ack=v.attack_seq;p.last_attack_accepted=false;
         }
         return true;
     }
@@ -730,37 +1256,106 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet){
         uint16_t id;memcpy(&id,packet.body+8,2);memcpy(&r.look,packet.body+10,sizeof(r.look));
         if(!id||id>Capacity||!r.epoch||r.epoch<p.mission_epoch||!r.generation||
            !r.look.name[0]||!engine_valid(r.look))return false;
-        residents[id]=r;return true;
+        residents[id]=r;invalidate_char_cache();return true;
     }
     if(packet.type==Type::CrewEntry)return receive_crew(mission_value<CrewEntry>(packet));
     if(packet.type==Type::Appearance){
         unsigned seat=packet.body[0];Character look{};
         memcpy(&look,packet.body+1,sizeof(look));
         if(seat>=4||!seats[seat].id||!look.name[0]||!drnet::valid_character(look)||!engine_valid(look))return false;
-        appearance[seat]=look;return true;
+        appearance[seat]=look;invalidate_char_cache();return true;
     }
     if(packet.type==Type::MissionEnd){
         if(mission_value<uint32_t>(packet)!=p.mission_epoch)return false;
         clear_view();return true;
     }
+    if(packet.type==Type::PlayerMotion){
+        auto m=mission_value<PlayerMotion>(packet);
+        if(!valid_motion_wire(m)||m.input_ack>p.session.tx)return false;
+        for(int i=0;i<4;i++)if(m.weapon[i]&&m.weapon[i]>=unsigned(weapon_limit))return false;
+        if(!motion_applicable(m,replica))return true; // Drop stale epoch/room/frame motion harmlessly.
+        visible_motion=m;
+        const uint64_t now_us=monotonic_us();
+        record_motion_arrival(now_us);
+        const uint64_t now_ms=now_us/1000ull;
+        const unsigned my_seat=replica.shown.header.seat;
+        if(!replica.shown.header.spectator&&my_seat<4&&(m.mask&(1u<<my_seat))){
+            const uint8_t ack=m.attack_ack[my_seat];
+            if(ack&&ack!=predicted_attack.last_acked_seq){
+                predicted_attack.last_acked_seq=ack;
+                const bool accepted=(m.attack_state[my_seat]&4u)!=0;
+                if(!accepted){
+                    if(predicted_attack.active_seq==ack||predicted_attack.last_started_seq==ack){
+                        predicted_attack.active_seq=0;predicted_attack.started_ms=0;predicted_attack.cooldown_until_ms=0;
+                        ++predicted_swings_cancelled;
+                    }
+                }else{
+                    ++predicted_swings_confirmed;
+                }
+            }
+        }
+        for(unsigned s=0;s<4;s++)if((m.mask&(1u<<s))&&s!=replica.shown.header.seat)
+            remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms);
+        return true;
+    }
+    auto finish_replica_commit=[&](uint32_t previous_epoch){
+        if(replica.pending)return;
+        const uint64_t now_ms=monotonic_ms();
+        record_scene_rate(now_ms);
+        const auto &sh=replica.shown;
+        if(visible_motion.epoch!=sh.header.epoch||visible_motion.room!=sh.header.room||visible_motion.frame<sh.header.number){
+            for(int i=0;i<sh.header.count;i++){
+                const auto &act=sh.actors[i];
+                if(act.kind==1&&act.room==sh.header.room&&act.seat!=sh.header.seat)
+                    remote_player_interp.push(sh.header.epoch,sh.header.room,act.seat,act.x,act.y,act.z,now_ms);
+            }
+        }
+        // Native title/road effects can still be active when the first complete
+        // scene takes over. Stop those voices once, preserving local music and volume.
+        if(sh.header.epoch!=previous_epoch){
+            FN(0x409160,int,const void*)(nullptr);
+        }
+    };
     if(packet.type==Type::MissionFrame){
         auto h=mission_value<Frame>(packet);
         if(!replica.shown.header.number)refresh_road_roster(true);
         if(!h.epoch||(p.mission_epoch&&h.epoch<p.mission_epoch))return false;
-        if(!replica.begin(h,local_slot()))return false;
-        p.mission_epoch=h.epoch;return true;
+        const auto previous_epoch=replica.shown.header.epoch;
+        const bool room_or_epoch_changed=(h.epoch!=replica.shown.header.epoch||h.room!=replica.shown.header.room);
+        if(h.input_ack>p.session.tx||!replica.begin(h,local_slot()))return false;
+        if(room_or_epoch_changed)invalidate_char_cache();
+        p.mission_epoch=h.epoch;
+        finish_replica_commit(previous_epoch);
+        return true;
     }
-    if(packet.type==Type::MissionTiles)return replica.tile(mission_value<TileRow>(packet),sprites());
+    if(packet.type==Type::MissionTiles){
+        const auto previous_epoch=replica.shown.header.epoch;
+        if(!replica.tile(mission_value<TileRow>(packet),sprites()))return false;
+        finish_replica_commit(previous_epoch);
+        return true;
+    }
+    if(packet.type==Type::MissionTileCol){
+        const auto previous_epoch=replica.shown.header.epoch;
+        if(!replica.col(mission_value<TileCol>(packet),sprites()))return false;
+        finish_replica_commit(previous_epoch);
+        return true;
+    }
+    if(packet.type==Type::MissionActorRemovals){
+        const auto previous_epoch=replica.shown.header.epoch;
+        if(!replica.removals(mission_value<ActorRemovals>(packet)))return false;
+        finish_replica_commit(previous_epoch);
+        return true;
+    }
     if(packet.type==Type::MissionActors){
         auto a=mission_value<Actors>(packet);if(a.count>Batch)return false;
-        for(int i=0;i<a.count;i++){auto &v=a.values[i];if((v.kind==1||v.kind==4)&&v.upper&&!pet_valid(v.upper,v.visual))return false;}
+        for(int i=0;i<a.count;i++){
+            auto &v=a.values[i];
+            if((v.kind==1||v.kind==4)&&v.upper&&!pet_valid(v.upper,v.visual))return false;
+            if(v.weapon&&v.weapon>=unsigned(weapon_limit))return false;
+        }
         const auto previous_epoch=replica.shown.header.epoch;
         if(!replica.actors(a,sprites()))return false;
-        // Native title/road effects can still be active when the first complete
-        // scene takes over. Stop those voices once, preserving local music and volume.
-        if(replica.shown.header.epoch!=previous_epoch){
-            FN(0x409160,int,const void*)(nullptr);
-        }
+        finish_replica_commit(previous_epoch);
         return true;
     }
     return false;
@@ -786,7 +1381,7 @@ static void mission_tick(){
             return;
         }
         bool entering=!active;
-        if(entering){active=true;if(!++epoch)++epoch;sent_at=0;memset(appearance,0,sizeof(appearance));}
+        if(entering){active=true;if(!++epoch)++epoch;sent_at=0;sent_at_us=0;last_motion_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));}
         reconcile_team(entering);
         panel::refresh();
         bool frozen=panel::freeze();
@@ -797,7 +1392,49 @@ static void mission_tick(){
             panel::background=false;
             if(!panel::native_menu())return;
         }
-        if(now-sent_at<100)return;
+        // Finalize host attack evaluations from the previous native human_update tick.
+        for(int i=0;i<3;i++){
+            if(peers[i].eval_attack_seq){
+                uint8_t *t=survivor[i+1];
+                const bool accepted=t&&field(t,0)&&!t[0x64]&&!field(t,0x25e)&&!field(t,0x54)&&*(int*)(t+0x22c)>=13&&
+                                    *(int*)(t+0x22c)>=peers[i].eval_prev_22c;
+                peers[i].last_attack_ack=peers[i].eval_attack_seq;
+                peers[i].last_attack_accepted=accepted;
+                peers[i].eval_attack_seq=0;peers[i].pending_attack_ticks=0;
+            }else if(peers[i].latch.pending_attack_seq&&!frozen){
+                if(++peers[i].pending_attack_ticks>=2){
+                    peers[i].last_attack_ack=peers[i].latch.consume_attack_seq();
+                    peers[i].last_attack_accepted=false;
+                    peers[i].pending_attack_ticks=0;
+                }
+            }
+        }
+        // Pace full/delta scenes at 20 Hz via QPC (automatically relaxing to 10 Hz under
+        // Steam send-queue congestion) and send 60 Hz player poses between scenes.
+        const uint64_t now_us=monotonic_us();
+        if(!frozen){
+            const uint64_t now_ms=now_us/1000ull;
+            for(int i=0;i<3;i++)if(peers[i].session.phase==drnet::Phase::Ready&&peers[i].has_view&&!(panel::view.opened&(1u<<(i+1))))
+                apply_pending_weapon(peers[i],i+1,now_ms);
+        }
+        unsigned target_scene_hz=std::clamp(scene_hz,10u,20u);
+        if(sockets&&target_scene_hz>10){
+            for(int i=0;i<3;i++)if(peers[i].session.phase==drnet::Phase::Ready&&peers[i].connection){
+                SteamNetConnectionRealTimeStatus_t status{};
+                SteamNetConnectionRealTimeLaneStatus_t lanes[2]{};
+                if(sockets->GetConnectionRealTimeStatus(peers[i].connection,&status,2,lanes)==k_EResultOK&&
+                   lanes[1].m_usecQueueTime>=100000){target_scene_hz=10;break;}
+            }
+        }
+        const uint64_t scene_gap_us=1000000ull/target_scene_hz-1500ull;
+        const unsigned hz=std::clamp(movement_hz,20u,60u);
+        const uint64_t min_gap_us=hz>=60?14500ull:(1000000ull/hz-1500ull);
+        const bool motion_due=!last_motion_us||now_us>=last_motion_us+min_gap_us;
+        if(sent_at_us&&now_us<sent_at_us+scene_gap_us){
+            if(motion_due&&!frozen){last_motion_us=now_us;send_positions();}
+            return;
+        }
+        sent_at_us=now_us;last_motion_us=now_us;record_scene_rate(now_us/1000ull);
         sent_at=now;++frame;int count=collect();
         for(int i=0;i<4;i++)if(survivor[i]){
             auto look=describe(FN(0x428ae0,uint8_t*,int)(character[i]));
@@ -812,15 +1449,66 @@ static void mission_tick(){
         panel::refresh_menu();
         if(!panel::native_menu()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
         if(replica.shown.header.spectator){switch_requested=false;return;}
-        if(now-input_at<55)return;
-        input_at=now;float axes[2]{};
+        float axes[2]{};
         int buttons=FN(0x44c9e0,int,int,int,float*)(0,2,axes);
         Input v{replica.shown.header.epoch,int8_t(std::clamp(axes[0],-1.f,1.f)*127),
             int8_t(std::clamp(axes[1],-1.f,1.f)*127),uint8_t(buttons&7)};
-        if(replica_control()){v.aim=pointer_angle();v.buttons|=dr_replica_mouse_buttons();v.weapon_steps=int8_t(dr_take_weapon_steps());}
-        if(panel::opened||vote_showing()){v.x=v.y=0;v.buttons=0;v.aim=0;v.weapon_steps=0;}
+        if(replica_control()){
+            v.aim=pointer_angle();v.buttons|=uint8_t(dr_replica_mouse_buttons()&7);
+            pending_weapon_steps=std::clamp(pending_weapon_steps+dr_take_weapon_steps(),-5,5);
+        }
+        if(panel::opened||vote_showing()){
+            v.x=v.y=0;v.buttons=0;v.aim=0;v.weapon_steps=0;v.attack_seq=0;
+            latched_buttons=0;prev_raw_buttons=0;pending_weapon_steps=0;
+            predicted_attack.pending_wire_seq=0;predicted_attack.active_seq=0;
+        }else{
+            const uint8_t pressed=uint8_t(v.buttons&~prev_raw_buttons);
+            latched_buttons|=pressed;prev_raw_buttons=v.buttons;
+            v.buttons|=latched_buttons;
+            if((pressed&1)&&replica_control()){
+                predicted_attack.next_seq=uint8_t((predicted_attack.next_seq%255u)+1u);
+                predicted_attack.pending_wire_seq=predicted_attack.next_seq;
+                const auto &sh=replica.shown;
+                const Actor *hero=nullptr;
+                for(int i=0;i<sh.header.count;i++)
+                    if(sh.actors[i].kind==1&&sh.actors[i].seat==sh.header.seat){hero=&sh.actors[i];break;}
+                const uint64_t now_ms=monotonic_ms();
+                if(hero&&!hold_since&&!peers[0].repairing_scene&&!panel::freeze()&&now_ms>=predicted_attack.cooldown_until_ms){
+                    const bool fresh_pm=visible_motion.epoch==sh.header.epoch&&visible_motion.room==hero->room&&
+                                        (visible_motion.mask&(1u<<hero->seat));
+                    const bool can_atk=!fresh_pm||((visible_motion.attack_state[hero->seat]&1u)!=0);
+                    if(can_atk){
+                        const uint16_t wid=fresh_pm?visible_motion.weapon[hero->seat]:hero->weapon;
+                        const bool is_ranged=fresh_pm?((visible_motion.attack_state[hero->seat]&8u)!=0):weapon_is_ranged_def(wid);
+                        predicted_attack.active_seq=predicted_attack.next_seq;
+                        predicted_attack.last_started_seq=predicted_attack.next_seq;
+                        predicted_attack.started_ms=now_ms;
+                        predicted_attack.cooldown_until_ms=now_ms+weapon_cooldown_ms(wid);
+                        predicted_attack.ranged=is_ranged;
+                        predicted_attack.epoch=sh.header.epoch;
+                        predicted_attack.room=hero->room;
+                        ++predicted_swings_started;
+                        if(is_ranged)eval_local("sfx{ crunch 650 filt! 0.45 q! 0.55 scale! 0.85 pitch! }");
+                        else eval_local("sfx{ ruffle 0.55 scale! 0.85 pitch! }");
+                        FN(0x4affe0,void,void)();
+                    }
+                }
+            }
+        }
+        if(prediction_enabled&&replica_control())walk_prediction.set_held(v);
+        else walk_prediction.set_held({});
+        const bool dir_changed=v.epoch!=last_input.epoch||direction_of(v.x)!=direction_of(last_input.x)||direction_of(v.y)!=direction_of(last_input.y);
+        const bool action_changed=v.buttons!=last_input.buttons||pending_weapon_steps!=0||switch_requested||predicted_attack.pending_wire_seq!=0;
+        int aim_delta=std::abs(int(v.aim)-int(last_input.aim));
+        if(aim_delta>1800)aim_delta=3600-aim_delta;
+        const bool aim_changed=v.aim!=last_input.aim&&((!v.aim||!last_input.aim)||(aim_delta>=40&&now-input_at>=34));
+        if(!input_due(v,dir_changed||action_changed||aim_changed,now))return;
+        v.weapon_steps=int8_t(pending_weapon_steps);pending_weapon_steps=0;
+        v.attack_seq=predicted_attack.pending_wire_seq;predicted_attack.pending_wire_seq=0;
+        latched_buttons=0;
         if(switch_requested){v.buttons|=8;switch_requested=false;}
         if(!send_packet(peers[0],Type::MissionInput,&v,sizeof(v)))leave();
+        else if(dir_changed&&prediction_enabled&&replica_control())walk_prediction.start(v,peers[0].session.tx,monotonic_ms());
     }else if(!party_active&&replica.shown.header.number)clear_view();
 }
 

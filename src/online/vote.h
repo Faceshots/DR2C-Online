@@ -30,11 +30,39 @@ struct Ballot {
             for(int i=0;i<count;i++)if(tally[i]==voters)return i;
             return -1;
         }
-        int best=(members&1)&&picks[0]>=0?picks[0]:0;
+        // Most votes wins. Any tie for the most votes is settled by a d20 roll-off
+        // (Tie, then roll_off over tie_mask()); with no votes at all, the first choice.
+        int best=0;
         for(int i=0;i<count;i++)if(tally[i]>tally[best])best=i;
+        if(!tally[best])return 0;
+        for(int i=0;i<count;i++)if(i!=best&&tally[i]==tally[best])return Tie;
         return best;
     }
+    static constexpr int Tie=-2;
+    // The choices tied for the most votes (bit per choice); only meaningful when result() is Tie.
+    unsigned tie_mask()const{
+        int tally[8]{};
+        for(int i=0;i<4;i++)if((members&(1<<i))&&picks[i]>=0)++tally[picks[i]];
+        int top=0;for(int i=0;i<count;i++)top=tally[i]>top?tally[i]:top;
+        unsigned mask=0;for(int i=0;i<count;i++)if(top&&tally[i]==top)mask|=1u<<i;
+        return mask;
+    }
 };
+// The d20 roll-off: one die per tied choice; the highest among them all rolls again until one
+// stands alone. rolls[i] is choice i's last roll (0 when it didn't roll). rand20() gives 1..20.
+template<class R> inline int roll_off(unsigned tied,uint8_t rolls[8],R rand20){
+    for(int i=0;i<8;i++)rolls[i]=0;
+    for(int round=0;round<64;round++){
+        int best=0,at=-1,count=0;
+        for(int i=0;i<8;i++)if(tied&(1u<<i)){rolls[i]=uint8_t(rand20());if(rolls[i]>best){best=rolls[i];at=i;}}
+        unsigned next=0;
+        for(int i=0;i<8;i++)if((tied&(1u<<i))&&rolls[i]==best){next|=1u<<i;++count;}
+        if(count<=1)return at;
+        tied=next;
+    }
+    for(int i=0;i<8;i++)if(tied&(1u<<i))return i;
+    return 0;
+}
 #pragma pack(push,1)
 // Only settings that govern shared gameplay belong in this record.
 constexpr unsigned MaxFeatureRules=16;
@@ -57,7 +85,28 @@ struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40]
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
 struct Marks {uint32_t id;int8_t picks[4];};
+// Death Road Together roll, with elapsed time for an original-mod reconnect.
+constexpr unsigned RollDuration=2170;
+struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
 #pragma pack(pop)
+inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
+    if(!r.id||r.id!=open.id||r.id!=marks.id||open.mode!=Timed||open.count>8||
+       r.winner>=open.count||!r.rolls[r.winner]||r.elapsed_ms>RollDuration)return false;
+    Ballot tally;tally.count=open.count;tally.members=15;
+    for(int i=0;i<4;i++){
+        if(marks.picks[i]<-1||marks.picks[i]>=int(open.count))return false;
+        tally.picks[i]=marks.picks[i];
+    }
+    unsigned tied=tally.tie_mask();
+    if(!tied||!(tied&(tied-1)))return false;
+    unsigned others=tied&~(1u<<r.winner);
+    for(int i=0;i<8;i++){
+        if(bool(r.rolls[i])!=bool(tied&(1u<<i))||r.rolls[i]>20)return false;
+        // In a two-choice roll neither die was eliminated in an earlier round.
+        if(others==(1u<<i)&&r.rolls[i]>r.rolls[r.winner])return false;
+    }
+    return true;
+}
 template<unsigned N> inline bool plain(const char (&s)[N]){
     bool end=false;
     for(auto c:s){if(!c){end=true;continue;}if(end||(c!='\n'&&(c<32||c>126)))return false;}

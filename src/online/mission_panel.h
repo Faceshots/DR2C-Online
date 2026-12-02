@@ -140,7 +140,7 @@ static void apply(int seat,const MenuCommand &cmd){
     if(cmd.action!=SwapGear){
         if(cmd.action==OpenMenu)view.opened|=1u<<seat;else view.opened&=~(1u<<seat);
         view.notice[seat]=None;
-        if(seat){peers[seat-1].input={};peers[seat-1].input_at=0;}
+        if(seat){peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
         return;
     }
     auto &status=view.notice[seat];int dest=cmd.target;

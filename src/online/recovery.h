@@ -85,8 +85,10 @@ static void begin_hold(){
 }
 static void end_hold(){
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
+    if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
     recovery::confirmed=0;
+    mission::invalidate_char_cache();
 }
 static void hold_peer(int seat){
     if(!game_mode||!hosting||!party_active||!seats[seat].id)return;
@@ -119,7 +121,7 @@ static uint32_t scene_digest(const drmission::Frame &frame,const drmission::Tile
         for(size_t i=0;i<size;i++)hash=(hash^bytes[i])*16777619u;
     };
     add(&frame,sizeof(frame));
-    for(int i=0;i<drmission::Rows;i++)add(rows[i].sprite,sizeof(rows[i].sprite));
+    for(int i=0;i<drmission::Rows;i++){add(rows[i].sprite,sizeof(rows[i].sprite));add(&rows[i].solid,sizeof(rows[i].solid));}
     add(actors,frame.count*sizeof(*actors));
     return hash?hash:1;
 }
@@ -144,6 +146,8 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
         if(!mission::active||vote_showing()||!mission::panel::in_mission())return true;
         if(p.repairing_scene)return false;
         p.repairing_scene=true;p.has_view=false;
+        mission::published_actors[1+int(&p-peers)]={};
+        mission::invalidate_char_cache();
         hold_peer(1+int(&p-peers));
         return recovery_snapshot(p);
     }
@@ -158,7 +162,7 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
         remote_wait=int(value);return true;
     case Hold:
         if(hosting||!party_active||!value)return false;
-        remote_generation=value;begin_hold();return true;
+        remote_generation=value;mission::invalidate_char_cache();begin_hold();return true;
     case Continue:
         if(hosting)return false;
         if(value==remote_generation&&!host_missing)end_hold();
@@ -235,7 +239,7 @@ static void recovery_tick(){
     if(expired||skip_wait){
         for(int i=0;i<3;i++)if((waiting_seats&~confirmed)&(1u<<(i+1))){
             skipped_members[i]=seats[i+1].id;
-            if(peers[i].connection)close_connection(peers[i],"Recovery wait ended",4004);
+            if(peers[i].connection)close_connection(peers[i],"Recovery wait ended",1004);
             seats[i+1]={};
         }
         push_roster();

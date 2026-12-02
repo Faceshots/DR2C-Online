@@ -14,7 +14,7 @@ static void kick_selected(){
     if(!removed(id))removed_guests.push_back(id);
     for(auto &invitee:guests)if(invitee==id)invitee=0;
     uint8_t reason=5;send_packet(p,Type::Activity,&reason,1);
-    close_connection(p,"Removed by the lobby host",4003);push_roster();
+    close_connection(p,"Removed by the lobby host",1003);push_roster();
     set_status("Player removed from the lobby.");
 }
 static uint8_t *action_button(const char *label,void (*action)()){
