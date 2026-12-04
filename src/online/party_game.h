@@ -284,6 +284,13 @@ static uint64_t friend_page_ids[5];
 static int friend_page;
 static void party_number(void *vm){
     int op=FN(0x425560,int,void*)(vm);
+    if(!drlocal::guest_console_allows(op,lobby_id&&!hosting,console_captures())){
+        if(op==53)FN(0x425670,const char*,void*)(vm);
+        else FN(0x425560,int,void*)(vm);
+        if(op==54)FN(0x424b80,void,void*,const char*)(vm,"");
+        else FN(0x424b00,void,void*,int)(vm,0);
+        return;
+    }
     if(op==53){
         const char *save=FN(0x425670,const char*,void*)(vm);
         resume_saved_run(save);FN(0x424b00,void,void*,int)(vm,0);return;
@@ -299,6 +306,9 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,ready);return;
     }
     if(op==56){FN(0x424b00,void,void*,int)(vm,wait_option(arg));return;}
+    if(op==59){FN(0x424b00,void,void*,int)(vm,local_cheats.effective(lobby_id&&!hosting));return;}
+    if(op==drlocal::PingOption){FN(0x424b00,void,void*,int)(vm,ping_option(arg));return;}
+    if(op==drlocal::ConsoleOption){FN(0x424b00,void,void*,int)(vm,console_option(arg));return;}
     if(op==52){
         char path[MAX_PATH];
         snprintf(path,sizeof(path),"%s\\cloud-%llu.ini",config_dir,self_id);
@@ -369,6 +379,10 @@ static void party_number(void *vm){
 static const char *persona(uint64_t id){return available&&id?(id==self_id?p_SteamAPI_ISteamFriends_GetPersonaName(friends_api):p_SteamAPI_ISteamFriends_GetFriendPersonaName(friends_api,id)):"You";}
 static void party_label(void *vm){
     int op=FN(0x425560,int,void*)(vm),i=FN(0x425560,int,void*)(vm);const char *s="";
+    if(console_captures()){
+        static const char *labels[]={"P1","P2","P3","P4"};
+        FN(0x424b80,void,void*,const char*)(vm,op==0&&i>=0&&i<4?labels[i]:"");return;
+    }
     if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
     if(op==2&&i>=0&&i<96&&engine_valid(describe(custom(i+2))))s=(char*)custom(i+2)+28;
@@ -380,10 +394,9 @@ static void party_label(void *vm){
     if(op==8)s=wait_label();
     char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
-static void qa_arm_title(void*);
 static void qa_seats(void *vm){
     if(lobby_id||pending_call||!getenv("DRTC_RARE_QA_FILE"))return;
-    for(int i=1;i<4;i++){seats[i].id=76561198000000010ull+i;seats[i].character=i==3?Character{}:roll();}
+    for(int i=1;i<4;i++){seats[i].id=(uint64_t(1)<<56) | (uint64_t(1)<<52) | (uint64_t(1)<<32) | unsigned(39734282+i);seats[i].character=i==3?Character{}:roll();}
 }
 static void qa_foreign_rare(void *vm){
     auto c=seats[0].character;portable_text(c.name,sizeof(c.name),"Guest Wrestler");
@@ -423,7 +436,6 @@ static void bind_party(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-action-native",(void*)party_number,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-label-native",(void*)party_label,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-import-event",(void*)event_entry,0);
-    if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-title",(void*)qa_arm_title,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-seats",(void*)qa_seats,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-foreign",(void*)qa_foreign_rare,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-content",(void*)qa_content,0);
@@ -619,7 +631,6 @@ static void title_layout(){
 #include "title_check.h"
 static void party_frame(){
     static uint64_t sample_time;
-    qa_town_check();
     if(run_setup.prepared&&run_setup.lobby!=lobby_id)restore_run_setup();
     if(edit_pending>=0&&at_title()){
         if(!editable(edit_pending)){edit_pending=-1;return;}
@@ -652,7 +663,6 @@ static void party_frame(){
             return;
         }
     }
-    title_check();
     static uint64_t refresh;uint64_t now=GetTickCount64();if(now-refresh<100)return;refresh=now;
     for(int i=0;i<4;i++){
         char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");

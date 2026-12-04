@@ -180,6 +180,7 @@ static void lock_controls(){
         auto b=btn(i);
         if(*(uintptr_t*)(b+0xe4)!=0x4329e0)continue;
         const char *label=*(char**)(b+0xc8);
+        if(voting && (drlocal::personal_menu_choice(label) || (guest && label && !strcmp(label,"VIEW HOST RULES"))))continue;
         if((voting&&label&&!strcmp(label,"FEATURE SETTINGS"))||(features&&label&&(!strcmp(label,"PREVIOUS")||!strcmp(label,"NEXT"))))continue;
         if(!label||!strcmp(label,"BACK")||!strcmp(label,"BACK TO GAME")||
            !strncmp(label,"Upgrade warning:",16)||!strncmp(label,"Steam Cloud:",12)||!strcmp(label,"Road Choices")||!strcmp(label,"REFRESH LOBBY ACCESS"))continue;
@@ -339,7 +340,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         if(game_mode){
             const char *page=settings_page();
             if(!strcmp(page,"MULTIPLAYER SETTINGS"))eval_local("dr-multiplayer-settings");
-            else if(!strcmp(page,"DEATH ROAD CHEATS"))eval_local("dr-menu");
+            else if(!strcmp(page,"DEATH ROAD CHEATS"))eval_local("dr-peer-cheat-page");
             else if(!strcmp(page,"FEATURE SETTINGS"))eval_local("dr-feature-screen");
             else if(!strcmp(page,"ROAD CHOICES"))eval_local("dr-guest-road-rules");
         }

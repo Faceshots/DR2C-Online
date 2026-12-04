@@ -1,5 +1,5 @@
 {
-  "version": "0.4.30",
+  "version": "0.5.0",
   "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
@@ -11,20 +11,20 @@
   "startup_helpers": {
     "Launch Online.ps1": "7e6a3f7c0339a378ae8b0626c740dfe43f53204374c8816f84c08a621aa9f061",
     "Installed Online.ps1": "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c",
-    "Sync Online.ps1": "4e547762f742a470b0dfe93060548624fa431db88bb165d422ed2a33119db8fe",
+    "Sync Online.ps1": "aeab04a8943a19e753c1ff4c7de53707433c072b5405a100ae408566a6015ed7",
     "Cloud Profile.ps1": "24b48d673a20f0683aaa2d9a7caf0c4e4d4a6821b1f98a9c83a481786ad189df",
     "Feature Settings.ps1": "cbf3837b11a3e55ed5cfdb140f0cf31fe8f2d320c1c26821b5ece52a1b052937",
     "Content Catalog.ps1": "219fc199c0da12a4d7f0fd4053557126764330b383d763199a53ce1a68d2d3ca"
   },
   "files": {
-    "steam-entry.exe": "a3bcb585a9cf4086c3500c41bcdb6346ddecf9f016a157af8fe3c3f3e20fd225",
-    "dr_online.dll": "03f66a12b04ab7ff7b20f704e73b0bc81840dc989b08cc74db8be6f93cb4ddd5",
-    "online-probe.exe": "0b6876c3e4d530efcfba9626a511e56042473fae2288cde51ddfcbfa08185c8a",
+    "steam-entry.exe": "65a8151d2c08d86768195e4b414308b89b3fb583e870b300d07a2b079ec9e09d",
+    "dr_online.dll": "92f89c1a8fb586cdb650a7fc442f2c205e2f7eb4a2afc438a94194af178bebbd",
+    "online-probe.exe": "e3c82f025aff38e4fcf35a6eca2d94d8b0dbe74a535a65c3b785017195c600cf",
     "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
-    "script-edits.json": "9baec4feca5a0b8e70e69ae97a6a4ba97da3a916fd8813de574f5c34482c3493",
+    "script-edits.json": "2ee8f9c02917180e043a7caa9873f7ec638def553e54151abfb512b83a841907",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",
     "vanilla-files.json": "2287bcbc86c2f018739ed4ae508fcda6ff40f5ceaf20303bc4e6ddff34125a27",
-    "online.df": "dde724e48ae0baf78c40534cbaa6bfa743477d1ef15859bcae87dde9c5e1bc20",
-    "party.df": "a37a4a1852907f3d5728b8bc2349c29cfbab5eccc5bea5f24b245fd466e1f559"
+    "party.df": "17c7e89734e4e5fca9940b50162ef449fe1e17dac7419bcd259c19a0aa13b6fe",
+    "online.df": "10f2ab7af6ff89e8a8cdeb5b98c3c3bded540c0b4a47dafe06e2f6c650bd76fc"
   }
 }

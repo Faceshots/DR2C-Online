@@ -66,6 +66,8 @@ last to dr-online-self-picker
 last to dr-friends
 ' dr-join-friend to dr-open-friend-list
  : dr-toggle-join-warning 0 38 dr-party-action drop dr-multiplayer-settings ;
+: dr-toggle-local-ping 1 58 dr-party-action drop dr-multiplayer-settings ;
+: dr-toggle-local-console 1 57 dr-party-action drop dr-multiplayer-settings ;
 : dr-cloud-toggle 1 52 dr-party-action drop dr-multiplayer-settings ;
 : dr-consent 1 37 dr-party-action drop ;
 : dr-cancel-consent 0 37 dr-party-action drop ;
@@ -113,7 +115,9 @@ last to dr-recovery-options
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
  "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. Tied leaders roll a d20." +crtext
- 0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
+ 0 10 dr-party-action 2 = if "The host controls these settings." +crtext
+  0 34 dr-party-action 1 34 dr-party-action or 2 34 dr-party-action or 3 34 dr-party-action or 4 34 dr-party-action or if "Host cheats are active." +crtext then
+  choice( "VIEW HOST RULES" )choice: dr-peer-cheat-page then
  0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
  0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
    choice( "LOBBY OPTIONS" )choice: dr-recovery-options
@@ -121,13 +125,20 @@ last to dr-recovery-options
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
+ choice( 0 58 dr-party-action if "Ping Indicator (local): ON" else "Ping Indicator (local): OFF" then )choice: dr-toggle-local-ping
+ choice( 0 57 dr-party-action if "Console (local): ON" else "Console (local): OFF" then )choice: dr-toggle-local-console
  choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
  dr-feature-pages if choice( "FEATURE SETTINGS" )choice: dr-feature-open then
  choice( "BACK" )choice: dr-close back-esc ;
 last to dr-multiplayer-settings
 
 // Feature revisions before seasonal starts omit dr-start-season.
+: dr-stop-cheat-effects
+ "dr-release-time" find if execute then
+ "dr-undo-cheat-protection" find if execute then
+ 0 to dr-next-card 0 to dr-next-camp 1 dr-recruit-starting! ;
 : dr-online-read-rules
+ dr-cheats-permitted? 0= if 0 1 0 exit then
  dr-god if 1 else 0 then dr-stamina if 2 else 0 then + dr-freeze if 4 else 0 then +
  dr-car-enabled if 8 else 0 then + dr-prechoice if 16 else 0 then + dr-rare-recruit-enabled if 32 else 0 then +
  dr-car-id "dr-start-season" find if execute else 0 then ;
@@ -145,7 +156,7 @@ last to dr-multiplayer-settings
    choice( "Rare Recruitment: " .. 5 dr-rule dr-onoff )choice: dr-locked-setting
   then
  then
- choice( "BACK" )choice: dr-menu back-esc ;
+ choice( "BACK" )choice: dr-peer-cheat-page back-esc ;
 : dr-online-mod-menu
  dr-panel "DEATH ROAD CHEATS" cyoa-title!
  "The host controls these settings." text!

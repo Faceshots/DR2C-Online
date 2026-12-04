@@ -56,6 +56,11 @@ namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
     original<State>();
+    if(State!=0x4d1400 && lobby_id && ping_enabled){
+        uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+        mission::draw_ping_indicator(false);
+        memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
+    }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;
     int mask=hosting?int(living_seats()):mission::remote_living;
     if(mask<0||(mask&(1<<seat)))return;
@@ -116,6 +121,17 @@ static void layout(const char *title){
 }
 static void update_online_ui(){
     text_size::load();
+    if(refresh_cheat_menu && !console_captures()){
+        refresh_cheat_menu=false;
+        if(!strcmp(eventvote::settings_page(),"EXTRA"))eval_local("dr-extra");
+        else if(!local_cheats.effective(lobby_id && !hosting) && eventvote::modal()){
+            eval_local("dr-menu-active");
+            if(FN(0x425560,int,void*)((void*)0xa3fb20)){
+                eval_local("0 to dr-menu-active");
+                dismiss_local_panel();
+            }
+        }
+    }
     static bool hooked;
     if(!hooked){
         hooked=true;

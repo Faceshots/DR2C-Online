@@ -107,6 +107,15 @@ static void options(){
 // Wrapped event bodies call back into the same text renderer. Apply the
 // preference once, and restore the game's drawing state after each batch.
 static bool drawing_scaled;
+static bool drawing_console_buttons;
+static int cursor_typing(){
+    return drlocal::cursor_typing(drawing_console_buttons,FN(0x4343a0,int,void));
+}
+static void console_buttons(){
+    drlocal::ScopedDrawFlag native_font(drawing_scaled);
+    drlocal::ScopedDrawFlag text_entry(drawing_console_buttons);
+    FN(0x475770,void,void)();
+}
 template<class Draw> static int scaled(Draw draw){
     if(drawing_scaled)return draw();
     auto scale=(double*)0x4d10d8;double x=scale[0],y=scale[1];

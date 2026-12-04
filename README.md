@@ -2,6 +2,12 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
+## What changed in 0.5.0 (Protocol 28)
+
+Guests can now cross an open, mapped door on the same frame they reach it. The destination terrain appears from the local cache. Survivors and zombies appear as their updates arrive. The host confirms the crossing and can return a guest to the source room if the door closes. Guests wait for the host at unopened doors, unexplored links, and when carrying an object.
+
+Everyone in the lobby needs this update and matching installed content. Two-PC internet testing of this patch is still pending.
+
 ## Install
 
 1. Close the game. Install any optional feature mods first, using the same selections on each PC.
@@ -17,7 +23,9 @@ Run `Online Mod\Remove Online.cmd` to remove co-op. Online saves live in `Online
 - Steam invites, private lobbies, strict Steam Datagram Relay routing (`ICE_Enable = 0`, no direct IP), host kick, matching-content checks, and fixed gameplay messages. Joining a lobby never downloads files.
 - Independent cameras and movement, host-simulated zombies, shared pickups, nearby inventory swaps, per-NPC follow assignments, mission clock, and NPC appearance guards.
 - Event voting with seeded dripping paint tags, animated tied-leader d20 rolls, pause rules, character switching, spectating, and shared run rewards.
-- Low-latency mission networking (Protocol 23): 60 Hz unreliable `PlayerMotion` on a dedicated high-priority lane with 4 Hz idle heartbeat, 20 Hz actor-delta scenes (`MissionActorRemovals` + upserts), shifted `TileCol`/`TileRow` outdoor scrolling, wall-aware guest walk prediction, 3-pose adaptive remote-actor interpolation, instant cosmetic guest attack swing/shot feedback + procedural SFX, a fixed 16-slot human character render cache, host+guest button edge latching with soft-drop preservation, and an off-by-default **F9** numeric-only network debug overlay.
+- Guests predict their own movement and receive host motion updates at up to 60 Hz. Nearby actor updates, room terrain preloading, and cached door crossings reduce visible waits. F9 opens the numeric network overlay.
+- In Multiplayer Settings, Ping Indicator defaults to on. Guests see their ping to the host. Hosts see a reading for each connected seat. Console defaults to off. Enable it on your own PC and press the backtick key to open it.
+- To use the Cheats menu for this session, enable the console and type `cheats enabled`. Type `cheats disabled` to lock it again. The host controls team cheats.
 - Local controls and display preferences, host-controlled gameplay settings, and optional Steam Cloud backup for the online profile.
 - A new host can start a multiplayer campaign before completing the solo tutorial. Returning hosts can use **Continue Game** to restore the party and its seat assignments.
 - Consecutive siege extractions now show the mission summary and return the party to the road with its gear and supplies.
@@ -37,7 +45,7 @@ This repository is for Online co-op. The other mod projects will stay private. T
 ## Needs work
 
 - Remaining guest field HUD details (Pause icon, EXIT, field messages, revealed skills on the Status screen) and broader field visual/audio parity beyond instant attack feedback. Direct clicks on event choices can also miss.
-- Longer campaigns and two-PC Steam verification of Protocol 23 networking, reconnects, desync recovery, and repeated siege extractions.
+- Longer campaigns and two-PC Steam verification of Protocol 28 door crossings, networking, reconnects, desync recovery, and repeated siege extractions.
 - More live sessions with three or four players and verification of guest progression across game modes.
 
 ## Build
@@ -54,4 +62,4 @@ Native co-op code is in `src/online`. Game scripts and the edits applied to the 
 
 ## License
 
-Original mod code and scripts are licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). All rights reserved in original artwork (including embedded sprite data), audio, documentation, and other non-code material. You may use these materials as part of installing, playing, and testing this mod. Separate reuse or redistribution requires permission. The game and third-party materials remain subject to their respective owners' terms.
+All rights reserved in Faceshots' original mod code, scripts, and materials. You may install, play, and test this version for personal use. The seeded dripping vote artwork and animated d20 are credited to Death Road Together. Earlier versions and third-party contributions retain their applicable terms. [Read the license](LICENSE).

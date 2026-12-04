@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stddef.h>
 #include <algorithm>
+#include <cmath>
 #include "party.h"
 
 // UVULA uses a 600-entry thing pool. A complete snapshot replaces the
@@ -15,6 +16,12 @@ static_assert(Rows<64);
 constexpr uint64_t AllRows=(uint64_t(1)<<Rows)-1;
 #pragma pack(push,1)
 constexpr uint16_t HiddenClock=24*60;
+// Up to eight doors from this window, nearest to the watched survivor. Coordinates
+// are window-relative. The host always tests the actual tile when applying input.
+constexpr unsigned DoorSites=8,NearRows=7;
+constexpr uint8_t DoorEnterable=1;
+struct DoorSite { uint8_t column=0,row=0,facing=0,flags=0; };
+struct DoorIntent { uint16_t id=0;uint32_t generation=0;uint16_t x=0,y=0;uint8_t room=0; };
 struct Frame {
     uint32_t epoch, number;
     int16_t left, top;
@@ -27,6 +34,9 @@ struct Frame {
     uint32_t input_ack=0;
     uint8_t actor_delta=0; // 0 = full actor list (count actors), 1 = delta (removed_count removals + upserted_count upserts -> count total)
     uint16_t removed_count=0,upserted_count=0;
+    uint8_t door_count=0,near_start=0,near_count=0;
+    DoorSite doors[DoorSites]{};
+    uint32_t links_digest=0;
 };
 inline void set_clock(Frame &frame,int seconds,int day,bool hidden){
     frame.clock_minute=(hidden||seconds<=0)?HiddenClock:uint16_t((seconds/60)%HiddenClock);
@@ -53,12 +63,60 @@ struct ActorRemovals { uint32_t number; uint8_t count; uint16_t ids[RemovalBatch
 // anim[seat]: bit 0 = facing (0/1), bits 1..2 = walk step (0..2), upper bits 0.
 // attack_state[seat]: bit 0 = can_attack, bit 1 = swinging, bit 2 = last_attack_accepted, bit 3 = ranged_attack.
 struct Position { int16_t x,y,z; };
+// The recipient's own survivor movement state (Protocol 24), for the guest's own prediction.
+// x,y pixels; vx,vy pixels per 60 Hz tick; gain and damp the native _human_update factors.
+enum OwnFlag:uint8_t {
+    OwnNoCollide=1,    // native t[0xc]&1, word t[0x54] or the global no-collision switch: no tile test
+    OwnFrozen=2,       // native t[0xe]: velocity zeroed before the move
+    OwnInputBlocked=4, // native word t[0x25e]: input ignored
+    OwnUnsupported=8,  // a native movement mode the guest does not predict (vehicle, follower catch-up, ...)
+    OwnPresent=16,     // the block is filled; otherwise every byte is zero
+    OwnChainsaw=32,    // Protocol 27: the wielded weapon is a chainsaw (_chainsaw_anim) whose engine runs (byte t[0x208])
+                       // with fuel: holding Attack keeps the swing countdown at 2 every tick
+    OwnDoorReady=64,   // Host reports the survivor can attempt an unencumbered door crossing.
+    OwnFlagsMask=127
+};
+// ticks: the host's running count of native input ticks for this survivor (read_human_input calls), so the
+// guest can tell a host tick that repeated or skipped an input packet from a real difference.
+struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; };
+constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
 struct PlayerMotion {
     uint32_t epoch,frame; uint8_t room,mask;
-    Position positions[4]; uint8_t anim[4]={}; uint32_t input_ack=0;
+    Position positions[4]; uint8_t anim[4]={}; uint32_t input_ack=0; // input_ack: newest applied MissionInput counter
     uint16_t weapon[4]={}; uint8_t attack_ack[4]={}; uint8_t attack_state[4]={};
+    OwnMotion own{};
 };
+// Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
+// (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
+// nearest first. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
+// pose only to an actor it already has with the same generation (low 16 bits) and ignores the rest.
+// anim: bit 0 facing, bits 1..2 walk step (0..2), bits 3..4 zombie pose.
+constexpr int ActorMotionMax=56;
+struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
+struct ActorMotion { uint32_t epoch, frame; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
+constexpr size_t ActorMotionHeader=offsetof(ActorMotion,poses);
+// Host-side applied control state (and the guest's local sample). Not sent on the wire since Protocol 24.
 struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8_t weapon_steps=0; uint8_t attack_seq=0; }; // 0 uses native aiming; 1..3600 encode tenths of a degree.
+// Protocol 25 guest-to-host MissionInput retains the newest-wins Protocol 24 counters.
+// An optional door hint names a tile and the guest's current actor. The host resolves the link.
+// It carries the complete current state, so a lost packet loses nothing:
+//   held     - buttons held now (bit 0 Attack, 1 Special, 2 Use);
+//   presses  - running press counters per button (0 Attack, 1 Special, 2 Use, 3 Tab), wrapping at 256;
+//   wheel_total - running weapon-wheel notch total, wrapping at 65536;
+//   attack_seq  - prediction id of the newest Attack press (one per Attack press, 1..255);
+//   sent_ms  - guest send clock (ms, wraps); scene_ack - newest scene the guest committed.
+// All counters restart at zero for each mission epoch and each new connection.
+enum PressIndex:uint8_t {PressAttack,PressSpecial,PressUse,PressTab,PressKinds};
+struct InputState {
+    uint32_t epoch, scene_ack;
+    uint16_t aim, sent_ms;
+    int16_t wheel_total;
+    int8_t x, y;
+    uint8_t held, attack_seq;
+    uint8_t presses[PressKinds];
+    DoorIntent door{};
+};
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==89 && sizeof(InputState)==33);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear};
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -78,7 +136,126 @@ struct MenuState {
     int8_t stats[4][13];
 };
 #pragma pack(pop)
-static_assert(sizeof(PlayerMotion)==58);
+inline bool valid_door_sites(const Frame &f){
+    if(f.door_count>DoorSites)return false;
+    for(unsigned i=0;i<DoorSites;++i){
+        const auto &d=f.doors[i];
+        if(i>=f.door_count){if(d.column||d.row||d.facing||d.flags)return false;continue;}
+        if(d.column>=Columns||d.row>=Rows||d.facing>3||d.flags>DoorEnterable||
+           f.left+d.column>=f.room_columns||f.top+d.row>=f.room_rows)return false;
+        for(unsigned j=0;j<i;++j)if(d.column==f.doors[j].column && d.row==f.doors[j].row)return false;
+    }
+    return true;
+}
+inline int door_distance(DoorSite d,int col,int row){
+    const int dx=int(d.column)-col,dy=int(d.row)-row;return dx*dx+dy*dy;
+}
+inline void include_door(Frame &f,DoorSite site,int col,int row){
+    unsigned i=0;
+    const int distance=door_distance(site,col,row);
+    while(i<f.door_count && door_distance(f.doors[i],col,row)<=distance)++i;
+    if(i==DoorSites)return;
+    if(f.door_count<DoorSites)++f.door_count;
+    for(unsigned j=f.door_count-1;j>i;--j)f.doors[j]=f.doors[j-1];
+    f.doors[i]=site;
+}
+inline bool can_enter_link(uint8_t type,int8_t state){return type==15 || (type==16 && state<=0);}
+inline bool toward_door(float x,float y,unsigned facing){
+    switch(facing){case 0:return -y>.5f;case 1:return x>.5f;case 2:return y>.5f;case 3:return -x>.5f;default:return false;}
+}
+// Distance along the input ray to the closed tile rectangle (in native pixels).
+// An origin inside the tile has distance zero. A perpendicular or backward ray misses.
+inline bool touches_door(float x,float y,float dx,float dy,unsigned tx,unsigned ty,float reach){
+    if(!(x>=0 && y>=0 && x<8192 && y<8192) || tx>=512 || ty>=512)return false;
+    float enter=0,leave=reach;
+    auto axis=[&](float p,float v,float start){
+        if(v==0)return p>=start && p<start+16;
+        float a=(start-p)/v,b=(std::nextafter(start+16.f,start)-p)/v;
+        if(a>b)std::swap(a,b);
+        enter=std::max(enter,a);leave=std::min(leave,b);
+        return enter<=leave;
+    };
+    return axis(x,dx,float(tx*16)) && axis(y,dy,float(ty*16));
+}
+inline DoorIntent predict_door(const Frame &f,const Actor &self,float x,float y,int8_t ix,int8_t iy,float reach=10.f){
+    if(f.door_count>DoorSites || f.spectator || self.kind!=1 || self.seat!=f.seat || self.room!=f.room)return {};
+    float dx=ix/127.f,dy=iy/127.f,mag=std::hypot(dx,dy);
+    if(mag>1){dx/=mag;dy/=mag;}
+    for(unsigned i=0;i<f.door_count;++i){
+        const auto &site=f.doors[i];unsigned tx=f.left+site.column,ty=f.top+site.row;
+        if(toward_door(dx,dy,site.facing) && touches_door(x,y,dx,dy,tx,ty,reach))
+            return {self.id,self.generation,uint16_t(tx),uint16_t(ty),self.room};
+    }
+    return {};
+}
+struct DoorVisit {
+    uint32_t epoch=0,first=0,recent[24]{};unsigned next=0;uint8_t room=0;bool used=false;
+    void published(const Frame &f){
+        if(!first||epoch!=f.epoch||room!=f.room){
+            epoch=f.epoch;first=f.number;room=f.room;used=false;next=0;std::fill(recent,recent+24,0u);
+        }
+        recent[next]=f.number;next=(next+1)%24;
+    }
+    bool permits(const DoorIntent &d,uint32_t input_epoch,uint32_t ack,uint16_t id,uint32_t generation,uint8_t live_room,
+                 int width,int height,uint64_t age_ms)const{
+        return age_ms<=100 && !used && first && input_epoch==epoch && ack && std::find(recent,recent+24,ack)!=recent+24 && live_room==room &&
+               d.room==room && d.id && d.id==id && d.generation && d.generation==generation &&
+               d.x<512 && d.y<512 && int(d.x)<width && int(d.y)<height;
+    }
+};
+inline uint64_t near_rows(const Frame &f){
+    return f.near_count?((uint64_t(1)<<NearRows)-1)<<f.near_start:0;
+}
+inline bool near_position(const Frame &f,const Actor &a){
+    const int first=(f.top+f.near_start)*64;
+    return a.room==f.room && a.x<f.room_columns*64 && a.y<f.room_rows*64 && a.x>=f.left*64 && a.x<(f.left+Columns)*64 &&
+           a.y>=first && a.y<first+int(NearRows)*64;
+}
+struct NearActors {
+    uint16_t ids[Batch]{};
+    bool includes(unsigned count,uint16_t id)const{
+        return std::find(ids,ids+count,id)!=ids+count;
+    }
+    void select(Frame &f,const Actor *actors){
+        const Actor *focus=nullptr;
+        for(unsigned i=0;i<f.count;++i)if(actors[i].kind==1 && actors[i].seat==f.seat){focus=actors+i;break;}
+        if(!focus||f.spectator||focus->room!=f.room||focus->x<0||focus->y<0)return;
+        const int row=focus->y/64-f.top;
+        if(row<0||row>=Rows||focus->x/64<f.left||focus->x/64>=f.left+Columns)return;
+        f.near_start=uint8_t(std::clamp(row-int(NearRows/2),0,Rows-int(NearRows)));
+        if(!near_position(f,*focus)){f.near_start=0;return;}
+        int64_t distances[Batch]{};
+        for(unsigned i=0;i<f.count;++i){
+            const auto &a=actors[i];if(!near_position(f,a))continue;
+            const int64_t dx=int(a.x)-focus->x,dy=int(a.y)-focus->y;
+            const int64_t distance=a.id==focus->id?-1:dx*dx+dy*dy;
+            unsigned at=0;
+            while(at<f.near_count && distances[at]<=distance)++at;
+            if(at==Batch)continue;
+            if(f.near_count<Batch)++f.near_count;
+            for(unsigned j=f.near_count-1;j>at;--j){ids[j]=ids[j-1];distances[j]=distances[j-1];}
+            ids[at]=a.id;distances[at]=distance;
+        }
+    }
+};
+
+
+// Host-local selection. Keep the nearest 42 at full rate, and share the last
+// 14 slots among other eligible poses by time since their last successful send.
+struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
+inline void select_motion_candidates(MotionCandidate *p,unsigned n){
+    if(n<=ActorMotionMax)return;
+    constexpr unsigned nearest=ActorMotionMax*3/4;
+    auto closer=[](const MotionCandidate &a,const MotionCandidate &b){
+        return a.distance!=b.distance?a.distance<b.distance:a.i<b.i;
+    };
+    std::nth_element(p,p+nearest,p+n,closer);
+    std::nth_element(p+nearest,p+ActorMotionMax,p+n,[&](const MotionCandidate &a,const MotionCandidate &b){
+        return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
+    });
+}
+static_assert(sizeof(OwnMotion)==29&&sizeof(PlayerMotion)==87);
+static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=224 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -109,11 +286,15 @@ struct Receiver {
     uint16_t removed_ids[Capacity]{};
     Actor upserted_actors[Capacity]{};
     bool pending=false;
+    bool preview_ready()const{return pending && staging.header.near_count && upserted_recv>=staging.header.near_count;}
     bool try_finish_commit(){
         if(remaining_rows||remaining_cols||removed_recv<staging.header.removed_count||upserted_recv<expected_upserts)return true;
         if(staging.header.actor_delta==0){
             if(upserted_recv!=staging.header.count)return false;
-            memcpy(staging.actors,upserted_actors,sizeof(Actor)*upserted_recv);
+            const unsigned split=staging.header.near_count;
+            if(!split)memcpy(staging.actors,upserted_actors,sizeof(Actor)*upserted_recv);
+            else std::merge(upserted_actors,upserted_actors+split,upserted_actors+split,upserted_actors+upserted_recv,
+                            staging.actors,[](const Actor &a,const Actor &b){return a.id<b.id;});
         }else{
             unsigned bi=0,ri=0,ui=0,out=0;
             const unsigned base_n=shown.header.count;
@@ -145,12 +326,24 @@ struct Receiver {
             }
         }
         if((staging.header.spectator&&(seatMask&(1u<<recipient)))||!(seatMask&(1u<<staging.header.seat)))return false;
+        if(staging.header.near_count){
+            Frame expected=staging.header;expected.near_count=0;expected.near_start=0;
+            NearActors nearest{};nearest.select(expected,staging.actors);
+            if(expected.near_count!=staging.header.near_count || expected.near_start!=staging.header.near_start)return false;
+            for(unsigned i=0;i<expected.near_count;++i)if(!nearest.includes(expected.near_count,upserted_actors[i].id))return false;
+        }
         shown=staging;pending=false;return true;
     }
     bool begin(Frame f,unsigned seat){
-        if(pending||!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
+        // A newer full room may supersede an interrupted room. Deltas depend on the last full commit.
+        if(pending && (f.number<=staging.header.number||f.epoch<staging.header.epoch||
+           (f.epoch==staging.header.epoch && f.room==staging.header.room)||
+           f.actor_delta||f.changed_rows!=AllRows||f.changed_cols))return false;
+        if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
            f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
+        if(!valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
+           (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
         if(!new_room&&(f.room_columns!=shown.header.room_columns||f.room_rows!=shown.header.room_rows))return false;
         if(new_room&&f.actor_delta!=0)return false;
@@ -175,7 +368,10 @@ struct Receiver {
     bool tile(const TileRow &r,int sprites){
         if(!pending||r.number!=staging.header.number||r.row>=Rows||(r.solid&~AllRows))return false;
         uint64_t bit=uint64_t(1)<<r.row;
-        if(!(remaining_rows&bit)||(remaining_rows&(bit-1)))return false;
+        const auto prefix=remaining_rows&near_rows(staging.header);
+        if(!prefix && upserted_recv<staging.header.near_count)return false;
+        const auto ordered=prefix?prefix:remaining_rows;
+        if(!(ordered&bit)||(ordered&(bit-1)))return false;
         for(auto &cell:r.sprite)for(auto id:cell)if(id>=sprites)return false;
         staging.tiles[r.row]=r;remaining_rows^=bit;
         return try_finish_commit();
@@ -205,11 +401,16 @@ struct Receiver {
         return try_finish_commit();
     }
     bool actors(const Actors &a,int sprites){
-        if(!pending||remaining_rows||remaining_cols||removed_recv<staging.header.removed_count||
+        const unsigned split=staging.header.near_count;
+        const bool prefix=split && upserted_recv<split;
+        if(!pending||(prefix?((remaining_rows&near_rows(staging.header))!=0||upserted_recv!=0||a.count!=split):remaining_rows!=0)||
+           remaining_cols||removed_recv<staging.header.removed_count||
            a.number!=staging.header.number||!a.count||a.count>Batch||upserted_recv+a.count>expected_upserts)return false;
+        unsigned seats=0;
         for(int i=0;i<a.count;i++){
             const auto &v=a.values[i];
-            if(!v.id||v.id>Capacity||!v.generation||(upserted_recv&&v.id<=upserted_actors[upserted_recv-1].id)||
+            const unsigned index=upserted_recv+i;
+            if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15)return false;
             if(v.kind==1){
                 if(v.seat>3||v.step>2)return false;
@@ -218,8 +419,19 @@ struct Receiver {
                 if(v.step>1||v.pose>3||v.weapon||v.aim_angle||v.swing_ticks)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2))return false;
-            upserted_actors[upserted_recv++]=v;
+            if(prefix){
+                if(!near_position(staging.header,v))return false;
+                if(v.kind==1){
+                    if(seats&(1u<<v.seat))return false;
+                    seats|=1u<<v.seat;
+                }
+            }else if(split){
+                for(unsigned j=0;j<split;++j)if(upserted_actors[j].id==v.id)return false;
+            }
         }
+        if(prefix && !(seats&(1u<<staging.header.seat)))return false;
+        memcpy(upserted_actors+upserted_recv,a.values,sizeof(Actor)*a.count);
+        upserted_recv+=a.count;
         return try_finish_commit();
     }
 };
@@ -231,8 +443,36 @@ inline bool tile_solid(const Scene &scene,int qx,int qy){
     if(rx<0||rx>=Columns||ry<0||ry>=Rows)return true;
     return (scene.tiles[ry].solid&(uint64_t(1)<<rx))!=0;
 }
+// Range checks written so that NaN and infinities fail.
+inline bool valid_own_motion(const OwnMotion &o){
+    if(!(o.flags&OwnPresent)){static const OwnMotion zero{};return memcmp(&o,&zero,sizeof(o))==0;}
+    if(o.flags&~OwnFlagsMask)return false;
+    if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported)))return false;
+    if(!(o.x>=0.f&&o.x<8192.f&&o.y>=0.f&&o.y<8192.f))return false;
+    if(!(std::fabs(o.vx)<=MaxOwnSpeed&&std::fabs(o.vy)<=MaxOwnSpeed))return false;
+    return o.gain>=MinOwnGain&&o.gain<=MaxOwnGain&&o.damp>=0.f&&o.damp<=1.f;
+}
+// A filled own block describes the recipient's seat, which the motion must carry, at the same quarter pixel.
+inline bool own_motion_matches(const PlayerMotion &m,unsigned seat){
+    if(!(m.own.flags&OwnPresent))return true;
+    if(seat>=4||!(m.mask&(1u<<seat)))return false;
+    return int16_t(m.own.x*4.f)==m.positions[seat].x&&int16_t(m.own.y*4.f)==m.positions[seat].y;
+}
+inline uint8_t actor_anim(const Actor &a){return uint8_t((a.facing&1u)|(std::min<unsigned>(2,a.step)<<1)|((a.pose&3u)<<3));}
+// bytes: the received body size. Ids strictly ascending (no repeats), every field in range.
+inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
+    if(!m.epoch||!m.frame||m.room>=200||!m.count||m.count>ActorMotionMax)return false;
+    if(bytes!=ActorMotionHeader+size_t(m.count)*sizeof(ActorPose))return false;
+    for(int i=0;i<m.count;i++){
+        const auto &p=m.poses[i];
+        if(!p.id||p.id>Capacity||(i&&p.id<=m.poses[i-1].id))return false;
+        if((p.anim&~31u)||((p.anim>>1)&3u)>2)return false;
+    }
+    return true;
+}
 inline bool valid_motion_wire(const PlayerMotion &m){
     if(!m.epoch||!m.frame||m.room>=200||!m.mask||(m.mask&~15))return false;
+    if(!valid_own_motion(m.own))return false;
     for(int i=0;i<4;i++){
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
@@ -261,47 +501,130 @@ inline bool valid_motion(const PlayerMotion &m,const Receiver &r){
     }
     return remaining==0;
 }
-inline bool valid_input(const Input &v){return v.epoch&&v.x!=-128&&v.y!=-128&&(v.buttons&~15)==0&&v.aim<=3600&&v.weapon_steps>=-5&&v.weapon_steps<=5;}
-struct HostInputLatch {
-    Input input{};
-    uint8_t last_wire_buttons=0,latched_presses=0,active_buttons=0,pending_attack_seq=0;
-    bool tab_latched=false;
-    int pending_weapon_steps=0;
-    void reset(){*this={};}
-    bool receive(const Input &v,bool soft_dropped,uint32_t seq,uint32_t &direction_sequence){
-        if(v.epoch!=input.epoch){
-            last_wire_buttons=0;latched_presses=0;active_buttons=0;pending_attack_seq=0;tab_latched=false;
-            if(soft_dropped){input={};input.epoch=v.epoch;}
+inline bool valid_input_state(const InputState &v){
+    return v.epoch&&v.x!=-128&&v.y!=-128&&(v.held&~7)==0&&v.aim<=3600;
+}
+constexpr uint8_t MaxPressesPerPacket=4, MaxQueuedPresses=8;
+constexpr int MaxWheelPerPacket=8, MaxPendingWeaponSteps=12;
+// Host baselines of one guest's running totals. Kept apart from HostInputLatch so a menu, death or
+// view reset (which clears queued presses) never turns the totals already seen into a burst.
+// Cleared with the peer on reconnect; restarts at zero on a new epoch.
+struct InputCounters {
+    uint32_t epoch=0;
+    uint8_t presses[PressKinds]={};
+    uint16_t wheel=0;
+    // New presses per button since the baseline (wraps; a counter that went backwards gives 0),
+    // capped at MaxPressesPerPacket, and the wheel delta capped at +-MaxWheelPerPacket.
+    // The baselines always advance to the packet's totals, so discarded deltas never return.
+    // A packet from an older epoch changes nothing and returns false.
+    bool take(const InputState &v,uint8_t out[PressKinds],int &wheel_out){
+        memset(out,0,PressKinds);wheel_out=0;
+        if(v.epoch<epoch)return false;
+        if(v.epoch!=epoch){*this={};epoch=v.epoch;}
+        for(int i=0;i<PressKinds;i++){
+            const uint8_t d=uint8_t(v.presses[i]-presses[i]);
+            out[i]=d>=128?0:(d>MaxPressesPerPacket?MaxPressesPerPacket:d);
+            presses[i]=v.presses[i];
         }
-        const uint8_t btns=uint8_t(v.buttons&15);
-        const uint8_t rising=uint8_t(btns&~last_wire_buttons);
-        last_wire_buttons=btns;
-        latched_presses|=uint8_t(rising&7);
-        if((rising&1)&&v.attack_seq)pending_attack_seq=v.attack_seq;
-        if(rising&8)tab_latched=true;
-        if(v.weapon_steps)
-            pending_weapon_steps=std::clamp(pending_weapon_steps+int(v.weapon_steps),-12,12);
-        if(soft_dropped){
-            input.buttons&=uint8_t(btns&7);
-            return (rising&15)!=0||v.weapon_steps!=0;
-        }
-        const auto dir=[](int a){return (a>0)-(a<0);};
-        if(v.epoch!=input.epoch||dir(v.x)!=dir(input.x)||dir(v.y)!=dir(input.y))
-            direction_sequence=seq;
-        Input clean=v;clean.buttons=uint8_t(btns&7);clean.weapon_steps=0;clean.attack_seq=0;
-        input=clean;
+        const int wd=int(int16_t(uint16_t(uint16_t(v.wheel_total)-wheel)));
+        wheel_out=std::clamp(wd,-MaxWheelPerPacket,MaxWheelPerPacket);
+        wheel=uint16_t(v.wheel_total);
         return true;
     }
+};
+// Applies a guest's state to the host's native input, one tick at a time. Each counted press becomes
+// exactly one native rising edge: queued presses are released one per tick, with a released tick
+// between two presses of the same button, so taps are never merged or repeated.
+struct HostInputLatch {
+    Input input{};
+    uint8_t queued[PressKinds]={};
+    uint8_t active_buttons=0,pending_attack_seq=0,attack_seq_tail=0;
+    uint8_t dropped_attack_seq=0; // prediction id of the newest Attack press discarded by drop_mask
+    int pending_weapon_steps=0;
+    void reset(){*this={};}
+    void clear_presses(){memset(queued,0,sizeof(queued));active_buttons=0;pending_attack_seq=0;}
+    // drop_mask: press kinds (bit per PressIndex) whose new presses are discarded, e.g. stale or held input.
+    // Returns true when the movement direction changed.
+    bool receive(const InputState &v,InputCounters &c,uint8_t drop_mask,bool drop_wheel,uint32_t seq,uint32_t &direction_sequence){
+        uint8_t d[PressKinds];int wheel=0;
+        if(!c.take(v,d,wheel))return false; // older epoch: ignored
+        if(v.epoch!=input.epoch){clear_presses();attack_seq_tail=0;pending_weapon_steps=0;}
+        for(int i=0;i<PressKinds;i++){
+            if(drop_mask&(1u<<i)){
+                if(i==PressAttack&&d[i]&&v.attack_seq)dropped_attack_seq=v.attack_seq;
+                continue;
+            }
+            const int q=int(queued[i])+d[i];
+            queued[i]=uint8_t(q>MaxQueuedPresses?MaxQueuedPresses:q);
+            if(i==PressAttack&&d[i])attack_seq_tail=v.attack_seq;
+        }
+        if(wheel&&!drop_wheel)
+            pending_weapon_steps=std::clamp(pending_weapon_steps+wheel,-MaxPendingWeaponSteps,MaxPendingWeaponSteps);
+        const auto dir=[](int a){return (a>0)-(a<0);};
+        const bool turned=v.epoch!=input.epoch||dir(v.x)!=dir(input.x)||dir(v.y)!=dir(input.y);
+        if(turned)direction_sequence=seq;
+        input={v.epoch,v.x,v.y,uint8_t(v.held&7),v.aim};
+        return turned;
+    }
     uint8_t poll_tick_buttons(){
-        const uint8_t effective=uint8_t((input.buttons|latched_presses)&7);
-        active_buttons=effective;latched_presses=0;
-        return effective;
+        uint8_t out=0;
+        for(int b=0;b<3;b++){
+            const uint8_t bit=uint8_t(1u<<b);
+            if(queued[b]){
+                if(active_buttons&bit)continue; // one released tick so the next press is a new edge
+                out|=bit;--queued[b];
+                if(b==PressAttack&&attack_seq_tail){
+                    // Prediction ids run one per Attack press, so earlier queued presses get earlier ids.
+                    int s=int(attack_seq_tail)-int(queued[b]);
+                    while(s<1)s+=255;
+                    pending_attack_seq=uint8_t(s);
+                }
+            }else if(input.buttons&bit)out|=bit;
+        }
+        active_buttons=out;
+        return out;
     }
     uint8_t consume_attack_seq(){
         const uint8_t s=pending_attack_seq;pending_attack_seq=0;return s;
     }
+    // The newest discarded Attack press (stale or held back), to acknowledge as not accepted; 0 if none.
+    uint8_t take_dropped_attack(){
+        const uint8_t s=dropped_attack_seq;dropped_attack_seq=0;return s;
+    }
+    // The survivor is not reading input (a stunned or blocked survivor skips _human_input): its queued and
+    // released Attack presses are rejected. Returns the newest prediction id to acknowledge as not accepted.
+    uint8_t drop_attacks(){
+        uint8_t id=pending_attack_seq;
+        if(queued[PressAttack]){id=attack_seq_tail;queued[PressAttack]=0;}
+        pending_attack_seq=0;
+        return id;
+    }
     bool consume_tab(){
-        const bool v=tab_latched;tab_latched=false;return v;
+        if(!queued[PressTab])return false;
+        --queued[PressTab];return true;
+    }
+};
+// Guest-side running totals for InputState. Restart at zero for each epoch and connection.
+struct GuestInputCounters {
+    uint32_t epoch=0;
+    uint8_t presses[PressKinds]={};
+    uint16_t wheel=0;
+    uint8_t attack_seq=0;
+    void sync_epoch(uint32_t e){if(e!=epoch){*this={};epoch=e;}}
+    // Counts each rising edge of held buttons (bits 0..2); returns the Attack edge.
+    bool count(uint8_t pressed,bool tab,int wheel_steps){
+        for(int b=0;b<3;b++)if(pressed&(1u<<b))++presses[b];
+        if(tab)++presses[PressTab];
+        wheel=uint16_t(wheel+uint16_t(int16_t(wheel_steps)));
+        if(pressed&1){attack_seq=uint8_t(attack_seq%255u+1u);return true;}
+        return false;
+    }
+    InputState state(const Input &v,uint32_t scene_ack,uint16_t sent_ms)const{
+        InputState s{};
+        s.epoch=v.epoch;s.scene_ack=scene_ack;s.aim=v.aim;s.sent_ms=sent_ms;s.wheel_total=int16_t(wheel);
+        s.x=v.x;s.y=v.y;s.held=uint8_t(v.buttons&7);s.attack_seq=attack_seq;
+        memcpy(s.presses,presses,sizeof(presses));
+        return s;
     }
 };
 inline bool valid_menu_command(const MenuCommand &v){

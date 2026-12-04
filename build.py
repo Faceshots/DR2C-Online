@@ -59,6 +59,7 @@ def strip_pe_debug_dir(path):
                 data[raw_ptr:raw_ptr + sz] = b"\x00" * sz
             data[off:off + 28] = b"\x00" * 28
     struct.pack_into("<II", data, dd_off + 6 * 8, 0, 0)
+    struct.pack_into("<I", data, opt_off + 64, 0)
     path.write_bytes(data)
 
 
@@ -112,11 +113,18 @@ def main():
             src / "steam_entry.c", "-lshell32", "-ladvapi32", "-o", "steam-entry.exe")
         native = {"dr_online.dll": "-shared", "online-probe.exe": "-DDRTC_PROBE"}
         for name, flag in native.items():
-            run(*cxx, flag, "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
+            run(*cxx, flag, "-DDRTC_PRODUCTION_BUILD", "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
                 "mouse.obj", "-lbcrypt", "-lopengl32", "-o", name)
         outputs = {"steam-entry.exe", *native}
         for name in outputs:
             strip_pe_debug_dir(stage / name)
+        recipe_path = OVERLAY / "script-edits.json"
+        recipe = json.loads(recipe_path.read_bytes())
+        for name in ("online.df", "party.df"):
+            script = (OVERLAY / name).read_bytes().replace(b"\r\n", b"\n")
+            recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")
+        (stage / recipe_path.name).write_bytes(json.dumps(recipe, ensure_ascii=True).encode("ascii"))
+        outputs.add(recipe_path.name)
         for name in manifest["files"]:
             manifest["files"][name] = digest((stage if name in outputs else OVERLAY) / name)
         for name in outputs:
