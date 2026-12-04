@@ -3,6 +3,7 @@
 #include "../src/online/own_prediction.h"
 #include "../src/online/speculative_room.h"
 #include "../src/online/room_wait.h"
+#include "../src/online/road_bench_gate.h"
 #include "../src/online/local_presentation.h"
 #include "../src/online/remote_interpolation.h"
 #include "../src/online/hiccup.h"
@@ -54,6 +55,21 @@ static int walking_replay(){
 }
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--walk-replay"))return walking_replay();
+    {
+        using namespace road_bench;
+        CHECK(enabled("1") && !enabled(nullptr) && !enabled("") && !enabled("0") && !enabled("1extra"));
+        Route route;
+        CHECK(!route.ready(false,false,true,false) && !route.ready(true,false,false,false));
+        CHECK(!route.ready(true,false,true,true) && route.ready(true,false,true,false));
+        CHECK(!route.equipment(0x4d14fc,0x4d1364));
+        route.picked=true;
+        CHECK(route.equipment(0x4d14fc,0x4d1364) && route.equipment(0x4d14fc,0x4d1374));
+        CHECK(!route.equipment(0x4d14fc,0x4d1400) && !route.equipment(0x4d14bc,0x4d1364));
+        route.submitted=true;CHECK(!route.equipment(0x4d14fc,0x4d1364));
+        CHECK(!route.ready(true,true,true,false) && !route.ready(true,false,true,false));
+        CHECK(!route.ready(false,false,true,false) && !route.picked && !route.submitted);
+        CHECK(route.ready(true,false,true,false));
+    }
     {
         // A teammate that newer motion for the shown room omits is hidden, not frozen at its last pose.
         using drmission::RemotePlayerInterp;using drmission::Actor;

@@ -67,6 +67,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", default="zig", help="Zig 0.14.1 executable")
     parser.add_argument("--headers", required=True, type=Path, help="Steamworks SDK public/steam folder")
+    parser.add_argument("--road-bench", action="store_true",
+                        help="Build the opt-in Protocol 28 road bench DLL for disposable copies")
     args = parser.parse_args()
     zig = shutil.which(args.zig)
     if not zig or subprocess.check_output([zig, "version"], text=True).strip() != "0.14.1":
@@ -113,9 +115,11 @@ def main():
             src / "steam_entry.c", "-lshell32", "-ladvapi32", "-o", "steam-entry.exe")
         native = {"dr_online.dll": "-shared", "online-probe.exe": "-DDRTC_PROBE"}
         for name, flag in native.items():
-            run(*cxx, flag, "-DDRTC_PRODUCTION_BUILD", "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
+            build_mode = "-DDRTC_MISSION_QA" if args.road_bench and name == "dr_online.dll" else "-DDRTC_PRODUCTION_BUILD"
+            run(*cxx, flag, build_mode, "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
                 "mouse.obj", "-lbcrypt", "-lopengl32", "-o", name)
-        outputs = {"steam-entry.exe", *native}
+        outputs = {"dr_online.dll"} if args.road_bench else {"steam-entry.exe", *native}
+        manifest["version"] = "0.5.0-road-bench" if args.road_bench else "0.5.0"
         for name in outputs:
             strip_pe_debug_dir(stage / name)
         recipe_path = OVERLAY / "script-edits.json"

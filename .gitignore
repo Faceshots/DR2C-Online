@@ -13,6 +13,7 @@
 !/src/**/*.h
 !/tests/
 !/tests/protocol_test.cpp
+!/tests/road_autopick.h
 !/tests/steam_lobby_loopback.h
 !/Online Mod/
 !/Online Mod/Cloud Profile.ps1

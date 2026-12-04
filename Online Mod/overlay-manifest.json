@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.0-road-bench",
   "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
@@ -18,7 +18,7 @@
   },
   "files": {
     "steam-entry.exe": "65a8151d2c08d86768195e4b414308b89b3fb583e870b300d07a2b079ec9e09d",
-    "dr_online.dll": "92f89c1a8fb586cdb650a7fc442f2c205e2f7eb4a2afc438a94194af178bebbd",
+    "dr_online.dll": "7a07dbfe0f65471b178961cd7f18c36b0847ddad944aa3a3465fc31c1db55ece",
     "online-probe.exe": "e3c82f025aff38e4fcf35a6eca2d94d8b0dbe74a535a65c3b785017195c600cf",
     "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
     "script-edits.json": "2ee8f9c02917180e043a7caa9873f7ec638def553e54151abfb512b83a841907",

@@ -119,7 +119,16 @@ static void layout(const char *title){
     for(int channel=0;channel<3;channel++)((float*)(heading+0x40))[channel]*=.55f;
 }
 }
+#if defined(DRTC_MISSION_QA) && defined(DRTC_PRODUCTION_BUILD)
+#error "Build the bench and production variants separately."
+#endif
+#ifdef DRTC_MISSION_QA
+#include "../../tests/road_autopick.h"
+#endif
 static void update_online_ui(){
+#ifdef DRTC_MISSION_QA
+    road_bench::tick();
+#endif
     text_size::load();
     if(refresh_cheat_menu && !console_captures()){
         refresh_cheat_menu=false;

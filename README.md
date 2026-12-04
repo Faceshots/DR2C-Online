@@ -2,6 +2,26 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
+## Two-copy road bench
+
+This branch contains a prebuilt bench DLL for Protocol 28, based on 0.5.0 at commit b0ab8ae. Use the same branch on both disposable game copies. Each copy needs its own disposable profile. Keep your existing Steam setup, shim, and lobby authentication.
+
+1. Close both games. Install the branch's complete `Online Mod` folder in each disposable copy and run its usual setup. The DLL and overlay manifest must match on both sides.
+2. Start P2 with your normal guest command. In the PowerShell window for P1, set the switch before running your usual host command, in the same shell.
+
+   ```powershell
+   $env:DRTC_QA_ROAD_AUTOPICK = '1'
+   ```
+
+3. Join P2, then start a new shared campaign through the normal host menu. An existing harness that starts the campaign by script must still run its normal shared-run preparation (party action 14). From HIT THE ROAD onward, P1 casts its own vote for the first choice, waits for ordinary vote resolution, then activates the pre-mission Equip screen's return arrow. In timed voting, P2 can vote normally or let the timer expire.
+4. Once P2 receives its first location scene, start your movement, melee and latency measurements. The driver stops at the first location. For a baseline run, clear the variable and restart P1.
+
+   ```powershell
+   Remove-Item Env:DRTC_QA_ROAD_AUTOPICK -ErrorAction SilentlyContinue
+   ```
+
+Only the exact value `1` enables the host switch. The stock 0.5.0 DLL ignores it. To rebuild this branch's prebuilt variant, add `--road-bench` to the build command below. A plain build compiles out the driver. The test uses the existing transport and Protocol 28 messages.
+
 ## What changed in 0.5.0 (Protocol 28)
 
 Guests can now cross an open, mapped door on the same frame they reach it. The destination terrain appears from the local cache. Survivors and zombies appear as their updates arrive. The host confirms the crossing and can return a guest to the source room if the door closes. Guests wait for the host at unopened doors, unexplored links, and when carrying an object.
