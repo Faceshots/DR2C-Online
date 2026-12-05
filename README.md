@@ -2,11 +2,15 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
-## What changed in 0.5.0 (Protocol 28)
+## 0.6.0-preview.1 Â· Protocol 29
 
-Guests can now cross an open, mapped door on the same frame they reach it. The destination terrain appears from the local cache. Survivors and zombies appear as their updates arrive. The host confirms the crossing and can return a guest to the source room if the door closes. Guests wait for the host at unopened doors, unexplored links, and when carrying an object.
+This preview includes faster return trips through doors, improved guest terrain and lighting, and synchronized blood effects. Guest animation work and the full Protocol 29 test pass are still pending. The stable 0.5.0 build uses Protocol 28. All players in a session need the same version and installed content.
 
-Everyone in the lobby needs this update and matching installed content. Two-PC internet testing of this patch is still pending.
+Download the [player ZIP](release/DR2C-Online-0.6.0-preview.1.zip), extract the `Online Mod` folder beside `prog.exe`, then run `Online Mod\Setup Online.cmd`. The package contains the prebuilt mod. Each player supplies their own copy of the game.
+
+## Two-copy road bench
+
+Download the [road bench ZIP](release/DR2C-Online-0.6.0-preview.1-road-bench.zip) into two disposable game copies with separate profiles. Use the bench package on both copies. In P1's launching PowerShell session, set `$env:DRTC_QA_ROAD_AUTOPICK = '1'`. Start the shared campaign normally. P1 resumes a native road pause, votes for the first choice and uses the pre-mission Equip screen's return arrow. P2 votes normally. The driver stops at mission entry. To disable it, remove the environment variable.
 
 ## Install
 
@@ -44,8 +48,8 @@ This repository is for Online co-op. The other mod projects will stay private. T
 
 ## Needs work
 
-- Remaining guest field HUD details (Pause icon, EXIT, field messages, revealed skills on the Status screen) and broader field visual/audio parity beyond instant attack feedback. Direct clicks on event choices can also miss.
-- Longer campaigns and two-PC Steam verification of Protocol 28 door crossings, networking, reconnects, desync recovery, and repeated siege extractions.
+- Remaining guest field HUD details (Pause icon, field messages, revealed skills on the Status screen) and broader field visual/audio parity beyond instant attack feedback. Direct clicks on event choices can also miss.
+- Longer campaigns and two-PC Steam verification of Protocol 29 door crossings, networking, reconnects, desync recovery, and repeated siege extractions.
 - More live sessions with three or four players and verification of guest progression across game modes.
 
 ## Build
@@ -56,9 +60,17 @@ Use Windows, Python 3.10+, Zig 0.14.1, and the Steamworks SDK C++ headers. This 
 python build.py --headers "C:\SDK\public\steam"
 ```
 
+Pass the SDK root, its `public` directory, or its `public/steam` directory to `--headers`. Use `--road-bench` to produce the separate bench package files under `build/road-bench/Online Mod`.
+
 Use `--zig` to specify a Zig executable outside PATH. The build runs the protocol tests, compiles the online DLL, Steam entry point and cloud helper, and refreshes the installer hashes. Install the resulting `Online Mod` folder on every PC.
 
 Native co-op code is in `src/online`. Game scripts and the edits applied to the installed game are in `Online Mod/overlay`.
+
+## Testing rule
+
+Land and test one feature at a time. Every wire change gets round-trip tests and a live L1 run.
+
+L0 runs the build and QA guard. L1 adds unit tests, one relevant live suite and one capture. L2 adds mutation twins and two or three bench conditions. L3 is the full end-of-stage pass.
 
 ## License
 
