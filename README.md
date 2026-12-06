@@ -74,4 +74,8 @@ L0 runs the build and QA guard. L1 adds unit tests, one relevant live suite and 
 
 ## License
 
-All rights reserved in Faceshots' original mod code, scripts, and materials. You may install, play, and test this version for personal use. The seeded dripping vote artwork and animated d20 are credited to Death Road Together. Earlier versions and third-party contributions retain their applicable terms. [Read the license](LICENSE).
+Faceshots' original DR2C-Online code and scripts, including compiled builds, use the PolyForm Noncommercial License 1.0.0. If you distribute any covered part, including in a fork or another mod, pass this exact credit line to recipients along with the license text or its official URL.
+
+Required Notice: DR2C-Online (Death Road to Canada Online Mod) by Faceshots. Copyright 2026 Faceshots. https://github.com/Faceshots/DR2C-Online
+
+The project license also records the permission granted to SicksSens3/death-road-together and the separate terms for artwork, audio, documentation and third-party materials. [Read the full project license](LICENSE).
