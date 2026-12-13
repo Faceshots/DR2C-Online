@@ -125,7 +125,7 @@ def main():
         for name, flag in native.items():
             mode = ["-DDRTC_MISSION_QA", "-DDRTC_ROAD_BENCH"] if args.road_bench and name == "dr_online.dll" else ["-DDRTC_PRODUCTION_BUILD"]
             run(*cxx, flag, *mode, "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
-                "mouse.obj", "-lbcrypt", "-lopengl32", "-o", name)
+                "mouse.obj", "-lbcrypt", "-lopengl32", "-lwinhttp", "-o", name)
         if args.road_bench:
             manifest["version"] += "-road-bench"
         outputs = {"steam-entry.exe", *native}

@@ -2,6 +2,26 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
+## Protocol 76 development branch
+
+This branch brings in the multiplayer source, scripts, tests and diagnostics from
+[Death Road Together](https://github.com/SicksSens3/death-road-together) through Protocol 72,
+plus the local Protocol 73 through 76 integration. It includes friend codes, NPC dialogue,
+improved guest movement and combat playback, door transitions and a five-second countdown
+after reconnection. Endurance testing is still in progress.
+
+**Build before installing.** The checked-in binaries, manifest and preview ZIPs are from
+Protocol 29. Run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH
+to regenerate the overlay and manifest. Use matching builds on all players' PCs.
+The built-in updater still targets Death Road Together releases. Set
+`DRTC_NO_UPDATE_CHECK=1` when testing this branch in isolation.
+
+See the [Death Road Together license](LICENSE-Death-Road-Together.md) for its code.
+Its artwork, audio and other non-code material remain all rights reserved.
+The [DR2C-Online license and required notice](LICENSE) remain in place.
+
+The instructions below describe the historical Protocol 29 preview.
+
 ## 0.6.0-preview.1 Â· Protocol 29
 
 This preview includes faster return trips through doors, improved guest terrain and lighting, and synchronized blood effects. Guest animation work and the full Protocol 29 test pass are still pending. The stable 0.5.0 build uses Protocol 28. All players in a session need the same version and installed content.
