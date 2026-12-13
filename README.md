@@ -2,19 +2,13 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
-## Protocol 76 development branch
+## 2.7.0 · Protocol 77
 
-This branch brings in the multiplayer source, scripts, tests and diagnostics from
-[Death Road Together](https://github.com/SicksSens3/death-road-together) through Protocol 72,
-plus the local Protocol 73 through 76 integration. It includes friend codes, NPC dialogue,
-improved guest movement and combat playback, door transitions and a five-second countdown
-after reconnection. Endurance testing is still in progress.
+Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.7.0. Each player needs their own Steam copy of the game.
 
-**Build before installing.** The checked-in binaries, manifest and preview ZIPs are from
-Protocol 29. Run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH
-to regenerate the overlay and manifest. Use matching builds on all players' PCs.
-The built-in updater still targets Death Road Together releases. Set
-`DRTC_NO_UPDATE_CHECK=1` when testing this branch in isolation.
+This version includes friend codes, NPC dialogue, improved guest movement and combat, room transitions, and a five-second countdown after reconnecting. Severe jitter can still cause visible corrections.
+
+The player ZIP is the same production build as [Death Road Together](https://github.com/SicksSens3/death-road-together/releases/tag/v2.7.0). Its in-game updater uses that shared release feed. For a source build run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH to regenerate the overlay and manifest. The checked-in preview binaries and ZIPs below are historical.
 
 See the [Death Road Together license](LICENSE-Death-Road-Together.md) for its code.
 Its artwork, audio and other non-code material remain all rights reserved.
