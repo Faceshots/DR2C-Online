@@ -3,6 +3,8 @@
 // on the road stays on the title; the game's road screen needs the run's own data). The host sends it about ten
 // times a second while driving, only when it changed.
 #include "party.h"
+#include <algorithm>
+#include <cmath>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -55,6 +57,73 @@ struct Hud {
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
 static_assert(sizeof(Line)==93&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*93+16+2+18+2+2+1+8+sizeof(Hud::special_look));
 
+// Road widgets can be wrapped by the runtime. The four driving seats
+// still identify the active cast, without exposing a local callback address.
+inline uint8_t portrait_mask(uint8_t visible,uint8_t gauges,uint8_t active){
+    return visible||!gauges?visible:uint8_t(active&15);
+}
+
+// A guest has no native driving simulation. Keep rain entirely in this view,
+// separate from the game's particle pool and mission state.
+struct WeatherClock {
+    uint32_t epoch=0,anchor=0,last=0;
+    uint64_t received=0;
+    uint32_t advance(uint32_t scene,uint32_t host,uint64_t now){
+        // A paused world can repeat the same tick indefinitely. Wall time
+        // alone must never rewind the pool and replay its first 12 steps.
+        if(!received||epoch!=scene||now<received){
+            epoch=scene;anchor=last=host;received=now;
+        }else if(int32_t(host-anchor)>0){
+            anchor=host;received=now;
+        }
+        // Coast for at most 12 ticks through loss. A duplicate or a
+        // jittery late sample must not generate the same drops twice.
+        const uint32_t target=anchor+uint32_t(std::min<uint64_t>(12,(now-received)*60/1000));
+        if(int32_t(target-last)>0)last=target;
+        return last;
+    }
+    static uint32_t seed(uint32_t scene,uint32_t tick){
+        return (scene*0x9e3779b9u)^(tick*0x85ebca6bu)^0x2545f491u;
+    }
+};
+struct Rain {
+    struct Drop {float x,y,vx,floor;unsigned splash;};
+    static constexpr unsigned Capacity=512;
+    Drop drops[Capacity]{};
+    unsigned count=0;
+    uint32_t generation=0,last=0;
+    template<class Random>
+    void advance(uint32_t scene,uint32_t tick,int weather,float width,float road,float scroll,Random &rng){
+        if(!(width>=1&&width<=4096&&road>=0&&road<=256&&scroll>=-16&&scroll<=16)){
+            count=0;last=tick;return;
+        }
+        if(generation!=scene||tick-last>15){count=0;generation=scene;last=tick-1;}
+        const unsigned steps=std::min<uint32_t>(tick-last,4);last=tick;
+        const float rate=std::clamp(weather,0,1000)*.001f;
+        for(unsigned f=0;f<steps;++f){
+            rng.seed=WeatherClock::seed(scene,tick-steps+1+f);
+            for(unsigned i=0;i<count;){
+                auto &d=drops[i];
+                if(d.splash){
+                    if(!--d.splash){d=drops[--count];continue;}
+                    d.x+=scroll;
+                }else{
+                    d.x+=d.vx;d.y+=10.f;
+                    if(d.y>=d.floor){d.y=d.floor;d.splash=5;}
+                }
+                ++i;
+            }
+            const unsigned spawn=rate>=1.f/15.f?unsigned(std::ceil(15.f*rate)):
+                (weather&&rng.rnd(1,int((2.f-rate)*5.f))==1?1u:0u);
+            for(unsigned i=0;i<spawn&&count<Capacity;++i){
+                const float vx=std::clamp(scroll*.4f-4.5f,-9.f,1.f);
+                drops[count++]={rng.frnd(-8.f,width+96.f),-rng.frnd(4.f,32.f),vx,
+                                road+rng.frnd(0.f,42.f),0};
+            }
+        }
+    }
+};
+
 // The eight native parallax layers contain sixteen cells each. Only fields read
 // by the renderer go on the wire. The guest constructs its own native block.
 constexpr unsigned Layers=8,Tiles=16;
@@ -73,9 +142,10 @@ struct SceneryLayer {
 };
 struct Motion {
     uint32_t generation=0;
+    uint32_t tick=0;
     float trip=0,velocity=0; // road pixels and road pixels per millisecond
 };
-static_assert(sizeof(SceneryTile)==20&&sizeof(SceneryLayer)==340&&sizeof(Motion)==12);
+static_assert(sizeof(SceneryTile)==20&&sizeof(SceneryLayer)==340&&sizeof(Motion)==16);
 inline bool valid(const SceneryLayer &layer,int sprites){
     if(!layer.generation||layer.index>=Layers||layer.theme>MaxTheme||layer.reserved||
        layer.base<0||layer.base>=sprites||layer.stride<0||layer.stride>=sprites||
@@ -92,6 +162,32 @@ inline bool valid(const Motion &motion){
     return motion.generation&&motion.trip>=-10000000.f&&motion.trip<=10000000.f&&
            motion.velocity>=-4.f&&motion.velocity<=4.f;
 }
+// The native road can reset the trip counter when a mission hands back
+// control. A large discontinuity belongs to a new set of scenery layers.
+inline bool new_trip(const Motion &prior,float next,uint64_t elapsed){
+    if(!prior.generation||elapsed>500)return true;
+    return std::abs(next-prior.trip)>std::max(128.f,float(elapsed)*.75f);
+}
+// Extrapolate only the scrolling backdrop, never simulation or car controls.
+// A small lead compensates for time in transit on a steady link. Bound the
+// horizon and distance even for extreme but valid velocity samples.
+struct TripClock {
+    uint32_t generation=0;
+    uint64_t received=0;
+    float position=0,velocity=0,error=0;
+    float at(uint64_t now)const{
+        const float elapsed=now>received?float(std::min<uint64_t>(300,now-received)):0.f;
+        return position+velocity*elapsed+error*std::max(0.f,1.f-elapsed*.01f);
+    }
+    void accept(const Motion &m,uint64_t now,uint32_t rtt){
+        const bool continuous=generation==m.generation&&now>=received&&now-received<=500;
+        const float lead=std::clamp(m.velocity*float(std::min(180u,rtt/2)),-32.f,32.f);
+        const float next=m.trip+(continuous?lead:0.f);
+        const float delta=continuous?at(now)-next:0.f;
+        error=std::abs(delta)<=64.f?delta:0.f;
+        generation=m.generation;received=now;position=next;velocity=m.velocity;
+    }
+};
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}

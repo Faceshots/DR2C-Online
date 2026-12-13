@@ -32,6 +32,25 @@ inline bool valid_arrival_camera(ArrivalCamera c,int columns,int rows){
     constexpr int Margin=256*4;
     return c.active()?c.x>=-Margin&&c.y>=-Margin&&c.x<=columns*64+Margin&&c.y<=rows*64+Margin:c.y==0;
 }
+// Protocol 75. Keep the host decision separate from predicted screen position.
+struct Interaction {
+    uint16_t car=0;
+    uint32_t generation=0;
+    uint8_t riders=0,total=0,board=0,edges=0,menu=0;
+    bool valid()const{
+        if(edges>15||board>1||riders>total||total>8)return false;
+        if(menu&&(!(menu&1)||menu>15||(menu&6)==6||board))return false;
+        return car?car<=Capacity&&generation:!generation&&!board&&!riders&&!total;
+    }
+};
+// The serial distinguishes consecutive attacks separated by a lost idle frame.
+// Start is in simulation ticks, including wraparound, never in wall-clock time.
+struct ActionStamp {uint32_t start=0;uint16_t serial=0;};
+struct PlayerAction {
+    ActionStamp stamp{};
+    uint16_t aim=0;
+    uint8_t ticks=0,pause=0;
+};
 struct Frame {
     uint32_t epoch, number;
     int16_t left, top;
@@ -50,6 +69,9 @@ struct Frame {
     uint8_t exit_marker_eligible=0;
     uint8_t siege_label=0;
     ArrivalCamera arrival_camera{};
+    uint32_t tick=0;
+    Interaction interaction{};
+    uint16_t precipitation=0;
 };
 constexpr unsigned ArtChangeCap=8;
 struct ArtEdit { uint8_t col=0,row=0; drtile::Art art{}; };
@@ -111,12 +133,17 @@ struct Actor {
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
+    // Reliable attachment changes. The carrier is a scene identity, never
+    // a pointer or an instruction to the native inventory code.
+    uint16_t carrier=0;
+    uint32_t carrier_generation=0;
+    ActionStamp action{};
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
 // With bit 0 set, the other bits describe that car for the guest's own car menu: CarArriving (its
-// .anim.state is -2: it just pulled in, LET'S BOOGIE), CarStopped (state 0: START THE CAR, otherwise
+// .anim.state is -2: it just pulled in, LET'S BOOGIE), CarStopped (off or cranking: START THE CAR, otherwise
 // FLOOR IT!) and CarReady (slow enough, |vel.x| <= 1, for the menu to work, as the game's own requires).
 constexpr uint8_t InVehicle=1,CarArriving=2,CarStopped=4,CarReady=8;
 inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&InVehicle);}
@@ -154,6 +181,15 @@ inline void encode_hit_box(Actor &a,float w,float h){
 }
 // A rectangular blocker uses the same dimensions, even when melee skips it.
 // Its upper byte is the signed quarter-pixel difference from the drawn X to the physical center.
+inline bool valid_attachment(const Actor &a){
+    if(!a.carrier)return !a.carrier_generation;
+    return a.kind==3&&!a.step&&!a.pose&&a.carrier<=Capacity&&a.carrier!=a.id&&a.carrier_generation;
+}
+inline bool follows(const Actor &a,const Actor &carrier){
+    return valid_attachment(a)&&a.carrier&&a.carrier==carrier.id&&a.carrier_generation==carrier.generation&&
+        a.room==carrier.room&&carrier.kind==1&&carrier.seat<4&&!in_vehicle(carrier)&&
+        std::abs(int(a.x)-carrier.x)<=96&&std::abs(int(a.y)-carrier.y)<=96;
+}
 inline bool prop_blocks(const Actor &a){return a.kind==3&&(a.pose&PropBlocker);}
 inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a.pose==PropBlocker)&&a.seat;}
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
@@ -247,6 +283,39 @@ inline PetFoot pet_foot(const Actor &a){
 // A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
 // word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
 constexpr int CarWords=4;
+// Native ignition switches to 3 while trying to start. Its menu stays
+// on START THE CAR until a successful attempt changes the state to 1.
+inline uint8_t vehicle_menu_pose(int state,bool ready){
+    return uint8_t(InVehicle|(ready?CarReady:0)|(state==-2?CarArriving:0)|
+                   ((state==0||state==3)?CarStopped:0));
+}
+inline bool car_choice_allowed(uint8_t pose,int word){
+    if(!(pose&InVehicle)||!(pose&CarReady)||word<0||word>=CarWords)return false;
+    if(word==1||word==2)return word==((pose&CarStopped)?1:2);
+    return true;
+}
+// Native menurun keeps calling the chosen word while an action is held.
+// The first press is reliable. Send a sustained action on ordinary input
+// samples, so release, loss or a stall cannot leave a repeating command queued.
+struct CarButton {
+    uint64_t ready_at=0;
+    uint8_t previous=7,held=0,drive=0;
+    bool suspended(uint8_t pose,uint8_t buttons,uint64_t now)const{
+        // The car briefly lurches above the menu speed while revving.
+        // Preserve a live drive hold only. The host checks readiness on use.
+        return pose==InVehicle&&drive==2&&(held&buttons)&&now>=ready_at&&now-ready_at<=350;
+    }
+    bool poll(unsigned word,uint8_t buttons,bool navigating,uint64_t now){
+        const uint8_t down=buttons&7,edge=down&~previous;
+        previous=down;
+        if(navigating||(word!=1&&word!=2))held=0;
+        else if(edge)held=edge;
+        held&=down;
+        drive=held?uint8_t(word):0;
+        ready_at=now;
+        return edge!=0;
+    }
+};
 inline int car_menu_items(uint8_t pose,int *word,const char **label){
     if(!(pose&InVehicle)||!(pose&CarReady))return 0;
     int n=0;
@@ -276,13 +345,17 @@ enum OwnFlag:uint8_t {
     OwnChainsaw=32,    // Protocol 27: the wielded weapon is a chainsaw (_chainsaw_anim) whose engine runs (byte t[0x208])
                        // with fuel: holding Attack keeps the swing countdown at 2 every tick
     OwnDoorReady=64,   // Host reports the survivor can attempt an unencumbered door crossing.
-    OwnFlagsMask=127
+    OwnCarrying=128,   // Carrying a world object. Native gain and drag still come from the host.
+    OwnFlagsMask=255
 };
 // ticks: the host's running count of native input ticks for this survivor (read_human_input calls), so the
 // guest can tell a host tick that repeated or skipped an input packet from a real difference.
 struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; uint8_t radius=0; };
 constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
-struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
+// Protocol 77. 0 means no countdown sample. 1..61 encode native
+// zombie countdown 0..60, so a positively observed idle is unambiguous.
+struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; uint8_t phase=0; };
+inline uint8_t attack_phase(int value){return value>=0&&value<=60?uint8_t(value+1):0;}
 struct CarWheelHistory {
     uint32_t tick=0; // Newest native game tick. Bit 0 is its wheel frame.
     uint16_t bits=0;
@@ -301,14 +374,15 @@ struct PlayerMotion {
     ActorPose arrival_car{}; // Shares the per-tick send while the guest is in the arriving car.
     CarWheelHistory arrival_wheels{};
     WeaponPose wield[4]{};
+    uint32_t tick=0;
+    PlayerAction actions[4]{};
 };
-// Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
-// (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
-// nearest first. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
+// Protocol 74 ActorMotion carries a host tick and the positions of moving zombies, residents and props.
+// The nearest 12 can update each native step, the wider set at 30 Hz. Poses are sorted by id. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
 // pose only to an actor it already has with the same generation (low 16 bits) and ignores the rest.
 // anim: bit 0 facing, bits 1..2 walk step (0..2), bits 3..4 zombie pose.
-constexpr int ActorMotionMax=56;
-struct ActorMotion { uint32_t epoch, frame; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
+constexpr int ActorMotionMax=54, MotionNearest=39; // 15 rotation slots, at most five sweeps for 112 actors
+struct ActorMotion { uint32_t epoch, frame, tick; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
 constexpr size_t ActorMotionHeader=offsetof(ActorMotion,poses);
 // Host-side applied control state (and the guest's local sample). Not sent on the wire since Protocol 24.
 struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8_t weapon_steps=0; uint8_t attack_seq=0; }; // 0 uses native aiming; 1..3600 encode tenths of a degree.
@@ -322,6 +396,7 @@ struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8
 //   sent_ms  - guest send clock (ms, wraps); scene_ack - newest scene the guest committed.
 // All counters restart at zero for each mission epoch and each new connection.
 enum PressIndex:uint8_t {PressAttack,PressSpecial,PressUse,PressTab,PressKinds};
+struct TickInput {int8_t x,y;uint8_t held,back;}; // back = packet distance, including zero for catch-up steps
 struct InputState {
     uint32_t epoch, scene_ack;
     uint16_t aim, sent_ms;
@@ -330,8 +405,12 @@ struct InputState {
     uint8_t held, attack_seq;
     uint8_t presses[PressKinds];
     DoorIntent door{};
+    uint32_t step=0;
+    uint8_t delay_ms=0,prior=0;
+    TickInput history[3]{};
+    uint8_t drive=0; // held ignition (1) or acceleration (2), never get-out or honk
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==95 && sizeof(InputState)==33);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==112 && sizeof(InputState)==52);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -343,6 +422,54 @@ struct CrewEntry {
     uint16_t weapons[3],stacks[3],carried[8];
 };
 static_assert(sizeof(CrewEntry)<=224);
+// Host tracking is keyed by the life of a thing, not by the seat observing it.
+struct ActionSource {
+    uint32_t epoch=0,generation=0,last=0;
+    uint16_t serial=0,prior=0;
+    uint8_t held=0;
+    ActionStamp capture(uint32_t ep,uint32_t gen,uint32_t tick,unsigned ticks,unsigned pause,bool zombie){
+        if(epoch!=ep||generation!=gen){*this={};epoch=ep;generation=gen;}
+        if(!ticks){prior=0;held=0;last=tick;return {};}
+        if(!prior||ticks>prior||tick-last>60){
+            if(!++serial)++serial;
+            held=0;
+        }
+        // Contact freezes a human at tick 4. Preserve the elapsed hold on
+        // subsequent samples even after the native pause counter clears.
+        if(pause)held=uint8_t(5-pause);
+        else if(held||(!zombie&&prior==4&&ticks==4&&tick!=last))held=5;
+        last=tick;prior=uint16_t(ticks);
+        const unsigned age=(zombie?std::max(ticks,60u):std::max(ticks,14u))-ticks;
+        return {tick-age-held,serial};
+    }
+};
+inline bool valid_stamp(ActionStamp stamp,uint32_t tick,unsigned count,bool zombie){
+    if(!stamp.serial)return !stamp.start&&(!count||!tick);
+    if(!count)return false;
+    const unsigned age=std::max(count,zombie?60u:14u)-count;
+    return tick-stamp.start>=age&&tick-stamp.start<=age+(zombie?0u:5u);
+}
+// Bystanders can board too. Count player seats against fielded crew owners,
+// and limit unseated riders to the number of fielded companions.
+struct CarOccupancy {unsigned boarded=0,total=0;};
+inline CarOccupancy car_occupancy(const Actor *actors,unsigned n,uint8_t room,const CrewEntry (&roster)[8]){
+    unsigned owners=0,riders=0,companions=0,others=0;
+    CarOccupancy result;
+    for(const auto &c:roster)if(c.id&&c.fielded&&c.health){
+        ++result.total;
+        if(!c.owner)++companions;
+        else if(c.owner<=4)owners|=1u<<(c.owner-1);
+    }
+    for(unsigned i=0;i<n;++i){
+        const auto &a=actors[i];
+        if(a.room!=room||!in_vehicle(a))continue;
+        if(a.kind==4)++others;
+        else if(a.seat<4)riders|=1u<<a.seat;
+    }
+    result.boarded=std::min(companions,others);
+    for(unsigned i=0;i<4;++i)if(owners&riders&(1u<<i))++result.boarded;
+    return result;
+}
 struct MenuState {
     uint32_t epoch,revision;uint8_t deployed,opened,nearby[4],slots[4],notice[4],health[4];
     uint16_t weapons[4][3];
@@ -488,10 +615,22 @@ struct NearActors {
 
 // Host-local selection. Keep the nearest 42 at full rate, and share the last
 // 14 slots among other eligible poses by time since their last successful send.
+// Omit only fields represented on the live stream. Keep the actual reliable baseline
+// until a real upsert, including when a moving object stops at a different position.
+inline bool streamed_change(Actor old,const Actor &a){
+    if(a.kind<1||a.kind>4||(a.kind==3&&a.step))return false;
+    // Takeoff and landing are reliable state changes. Losing the last
+    // motion packet must not strand a chair above the ground.
+    if(a.kind==3&&((old.z<0)!=(a.z<0)))return false;
+    old.x=a.x;old.y=a.y;old.z=a.z;
+    if(a.kind!=3){old.facing=a.facing;old.step=a.step;}
+    if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
+    return !memcmp(&old,&a,sizeof(a));
+}
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;
-    constexpr unsigned nearest=ActorMotionMax*3/4;
+    constexpr unsigned nearest=MotionNearest;
     auto closer=[](const MotionCandidate &a,const MotionCandidate &b){
         return a.distance!=b.distance?a.distance<b.distance:a.i<b.i;
     };
@@ -500,11 +639,11 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==142);
-static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==187);
+static_assert(sizeof(ActorPose)==12&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+ActorMotionMax*12);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==53);
+static_assert(sizeof(Actor)==65);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -591,7 +730,7 @@ struct Receiver {
         if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
            f.exit_marker_eligible>1||f.siege_label>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
-        if(!valid_arrival_camera(f.arrival_camera,f.room_columns,f.room_rows)||
+        if(f.precipitation>1000||(f.room&&f.precipitation)||!f.interaction.valid()||!valid_arrival_camera(f.arrival_camera,f.room_columns,f.room_rows)||
            !valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
            (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
@@ -660,9 +799,12 @@ struct Receiver {
         for(int i=0;i<a.count;i++){
             const auto &v=a.values[i];
             const unsigned index=upserted_recv+i;
+            if(!valid_attachment(v))return false;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            const unsigned action_count=v.kind==2?v.weapon:(v.kind==1||v.kind==4)&&!v.upper?v.swing_ticks:0;
+            if(!valid_stamp(v.action,staging.header.tick,action_count,v.kind==2))return false;
             if((v.item_dx||v.item_dy||v.item_turn)&&(v.kind!=3||v.step||fire_only(v)||dropped_ember(v)||(v.pose&LyingWeapon)))return false;
             if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
             if(std::abs(int(v.shake_x))>64||std::abs(int(v.shake_y))>64||
@@ -720,7 +862,7 @@ inline bool tile_solid(const Scene &scene,int qx,int qy){
 inline bool valid_own_motion(const OwnMotion &o){
     if(!(o.flags&OwnPresent)){static const OwnMotion zero{};return memcmp(&o,&zero,sizeof(o))==0;}
     if((o.flags&~OwnFlagsMask)||o.radius>128)return false;
-    if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported)))return false;
+    if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported|OwnCarrying)))return false;
     if(!(o.x>=0.f&&o.x<8192.f&&o.y>=0.f&&o.y<8192.f))return false;
     if(!(std::fabs(o.vx)<=MaxOwnSpeed&&std::fabs(o.vy)<=MaxOwnSpeed))return false;
     return o.gain>=MinOwnGain&&o.gain<=MaxOwnGain&&o.damp>=0.f&&o.damp<=1.f;
@@ -744,7 +886,7 @@ inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
     for(int i=0;i<m.count;i++){
         const auto &p=m.poses[i];
         if(!p.id||p.id>Capacity||(i&&p.id<=m.poses[i-1].id))return false;
-        if(((p.anim>>5)&3u)>2||((p.anim>>1)&3u)>2)return false;
+        if(p.phase>61||((p.anim>>5)&3u)>2||((p.anim>>1)&3u)>2)return false;
     }
     return true;
 }
@@ -752,12 +894,17 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     if(!m.epoch||!m.frame||m.room>=200||!m.mask||(m.mask&~15))return false;
     if(!valid_own_motion(m.own))return false;
     const auto &car=m.arrival_car;
+    if(car.phase)return false;
     if(car.id?(car.id>Capacity||car.anim<2||car.anim>5):(car.generation||car.x||car.y||car.z||car.anim))return false;
     const auto &w=m.arrival_wheels;
     if(car.id){
         if(!w.count||w.count>16||(w.bits>>w.count)||((car.anim>>1)-1)!=(w.bits&1))return false;
     }else if(w.tick||w.bits||w.count)return false;
     for(int i=0;i<4;i++){
+        const auto &a=m.actions[i];
+        if(a.aim>3600||a.ticks>15||a.pause>5||(a.pause&&a.ticks!=4)||
+           !valid_stamp(a.stamp,m.tick,a.ticks,false)||(!(m.mask&(1u<<i))&&(a.aim||a.ticks))||
+           (a.ticks&&!(m.attack_state[i]&AttackSwinging)))return false;
         if(!valid_weapon_pose(m.wield[i],m.weapon[i]))return false;
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
@@ -787,7 +934,16 @@ inline bool valid_motion(const PlayerMotion &m,const Receiver &r){
     }
     return remaining==0;
 }
-inline bool valid_input_state(const InputState &v){
+inline bool valid_input_state(const InputState &v,uint64_t sequence=UINT64_MAX){
+    if(v.delay_ms>150||v.prior>3||v.drive>2)return false;
+    if(v.drive&&(v.x||v.y||v.held||v.aim||v.door.id))return false;
+    unsigned back=0;
+    for(unsigned k=0;k<3;k++){
+        const auto &h=v.history[k];
+        if(k>=v.prior){if(h.x||h.y||h.held||h.back)return false;continue;}
+        if(h.x==-128||h.y==-128||h.held>7||h.back<back||h.back>back+1||h.back>=sequence)return false;
+        back=h.back;
+    }
     return v.epoch&&v.x!=-128&&v.y!=-128&&(v.held&~7)==0&&v.aim<=3600;
 }
 constexpr uint8_t MaxPressesPerPacket=4, MaxQueuedPresses=8;
@@ -852,7 +1008,7 @@ struct HostInputLatch {
         input={v.epoch,v.x,v.y,uint8_t(v.held&7),v.aim};
         return turned;
     }
-    uint8_t poll_tick_buttons(){
+    uint8_t poll_tick_buttons(uint8_t levels=255){
         uint8_t out=0;
         for(int b=0;b<3;b++){
             const uint8_t bit=uint8_t(1u<<b);
@@ -865,7 +1021,7 @@ struct HostInputLatch {
                     while(s<1)s+=255;
                     pending_attack_seq=uint8_t(s);
                 }
-            }else if(input.buttons&bit)out|=bit;
+            }else if(input.buttons&levels&bit)out|=bit;
         }
         active_buttons=out;
         return out;
@@ -890,8 +1046,113 @@ struct HostInputLatch {
         --queued[PressTab];return true;
     }
 };
-// Guest-side running totals for InputState. Restart at zero for each epoch and connection.
+// Host-only. Never move a live object or restore health/state from a historical sample.
+struct ZombieTrail {
+    struct Point {uint64_t ms;float x,y,r;};
+    Point samples[20]{};
+    uint32_t epoch=0,generation=0;
+    uint8_t room=0,head=0,count=0;
+    void record(uint32_t ep,uint32_t gen,uint8_t rm,Point v){
+        if(!(v.x>=0&&v.x<8192&&v.y>=0&&v.y<8192&&v.r>0&&v.r<=32)){count=0;return;}
+        if(ep!=epoch||gen!=generation||rm!=room){epoch=ep;generation=gen;room=rm;count=0;}
+        if(count){
+            const auto &prev=samples[(head+19)%20];
+            if(v.ms-prev.ms>70||std::abs(v.x-prev.x)>12||std::abs(v.y-prev.y)>12)count=0;
+        }
+        samples[head]=v;head=(head+1)%20;if(count<20)++count;
+    }
+    bool sample(uint32_t ep,uint32_t gen,uint8_t rm,uint64_t now,unsigned delay,Point &out)const{
+        if(!count||!delay||delay>200||delay>now||ep!=epoch||gen!=generation||rm!=room)return false;
+        const auto when=now-delay;
+        auto right=samples[(head+19)%20];
+        if(now-right.ms>70||when>right.ms)return false;
+        for(unsigned i=0;i<count;i++){
+            const auto &a=samples[(head+19-i)%20];
+            if(a.ms<=when){
+                const float t=right.ms>a.ms?float(when-a.ms)/float(right.ms-a.ms):0.f;
+                out={when,a.x+t*(right.x-a.x),a.y+t*(right.y-a.y),std::min(a.r,right.r)};
+                return true;
+            }
+            right=a;
+        }
+        return false;
+    }
+};
+struct InputHistory {
+    TickInput tail[4]{};
+    uint32_t step=0;
+    unsigned count=0;
+    void stamp(InputState &v,unsigned steps,uint32_t delay){
+        for(unsigned i=0;i<count;i++)++tail[i].back;
+        for(unsigned i=0;i<std::min(steps,4u);i++){
+            memmove(tail+1,tail,3*sizeof(TickInput));
+            tail[0]={v.x,v.y,v.held,0};++step;count=std::min(4u,count+1);
+        }
+        v.step=step;v.delay_ms=uint8_t(std::min(150u,delay));
+        v.prior=uint8_t(count?count-1:0);
+        for(unsigned k=0;k<v.prior;k++)v.history[k]=tail[k+1];
+    }
+};
+// Playback is advanced only by native input polls, never by incoming packet volume.
+// A one-tick reserve absorbs a missing datagram. Hard gaps rebase, never fast-forward.
+// History cannot create presses: the existing bounded counters own all rising edges.
+struct InputPlayback {
+    struct Sample {TickInput input;uint32_t seq,dir;};
+    Sample queue[5]{};
+    unsigned count=0;
+    uint32_t newest=0,epoch=0,last_seq=0;
+    bool prime=false;
+    void bypass(const InputState &v,uint32_t seq){
+        count=0;prime=false;newest=v.step;epoch=v.epoch;last_seq=seq;
+    }
+    unsigned receive(const InputState &v,uint32_t seq,uint32_t direction){
+        const unsigned delta=v.step-newest;
+        if(epoch==v.epoch&&!delta)return 0;
+        // A recovered step must belong to a packet newer than the last accepted one.
+        // Never rewind the ack using an inconsistent peer-supplied step jump.
+        const bool restart=epoch!=v.epoch||delta>unsigned(v.prior)+1||delta+count>5||
+            (delta>1&&v.history[delta-2].back>=seq-last_seq);
+        if(restart){count=0;prime=true;}
+        const unsigned n=restart?1:delta;
+        for(unsigned i=n;i>0;i--){
+            auto h=i==1?TickInput{v.x,v.y,v.held,0}:v.history[i-2];
+            const uint32_t ack=seq-h.back;
+            queue[count++]={h,ack,int32_t(direction-ack)>0?ack:direction};
+        }
+        epoch=v.epoch;newest=v.step;last_seq=seq;
+        // Count only steps from missing packets, excluding same-packet catch-up ticks.
+        unsigned rescued=0;
+        for(unsigned i=1;i<n;i++)if(v.history[i-1].back)++rescued;
+        return rescued;
+    }
+    void poll(Input &v,uint32_t &ack,uint32_t &dir,uint8_t active){
+        if(!count)return;
+        if(prime&&count==1){
+            prime=false;v.x=v.y=0;v.buttons&=active;ack=dir=0;return;
+        }
+        prime=false;
+        // Repeated idle snapshots are identical levels, never additional
+        // presses. Drain them together instead of delaying the next turn.
+        // Keep one buffered moving step for loss. Preserve direction changes,
+        // button transitions and the history of multi-step catch-up packets.
+        unsigned skip=0;
+        while(!active&&skip+1<count){
+            const auto &a=queue[skip],&b=queue[skip+1];
+            if(a.input.held||b.input.held||a.seq==b.seq||
+               a.input.x!=b.input.x||a.input.y!=b.input.y)break;
+            if((a.input.x||a.input.y)&&count-skip<=2)break;
+            ++skip;
+        }
+        auto sample=queue[skip];count-=skip+1;
+        memmove(queue,queue+skip+1,sizeof(Sample)*count);
+        v.x=sample.input.x;v.y=sample.input.y;
+        v.buttons&=uint8_t(sample.input.held&active);
+        ack=sample.seq;dir=sample.dir;
+    }
+};
+// Guest-side running totals reset on each epoch and connection.
 struct GuestInputCounters {
+    InputHistory history{};
     uint32_t epoch=0;
     uint8_t presses[PressKinds]={};
     uint16_t wheel=0;

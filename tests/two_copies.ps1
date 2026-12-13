@@ -1,5 +1,6 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker)
+# FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
 # reads its back buffer, DRTC_TEST_SHOT), so it works when the windows are covered; needs a DLL with that switch.
@@ -19,6 +20,18 @@
 #   Root: a folder with ModdedGame (a clean game copy) and "Online Mod" (the mod), like online_test.
 #   Uses Online Mod/overlay/dr_online.dll (built by build.py) and target/fake_steam/steam_api.dll from this repo.
 $ErrorActionPreference = 'Stop'
+# A forced summary skips native departure and can fault the game even
+# when posted as a main event. Reject it before copying or starting anything.
+foreach ($scriptText in @($HostEval, $GuestEval, $Env)) {
+    if ($scriptText -match '(?<![\w-])(?:end-mission|mission-summary-cyoa|main-event-mission-end|MAIN_EVENT_MISSION_END)(?![\w-])') {
+        throw 'Unsafe forced mission summary. Use DRTC_TEST_WALK_OUT=1 on both fake Steam clients or depart through the car menu.'
+    }
+}
+# Own the sandbox before touching any cache or profile. Windows releases
+# the exclusive handle even if the test runner itself is interrupted.
+$runLock = [IO.File]::Open((Join-Path $Root 'two-copies.lock'),[IO.FileMode]::OpenOrCreate,
+                          [IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try {
 $repo = Split-Path -Parent $PSScriptRoot
 $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
@@ -37,19 +50,51 @@ if ($Shots) {
     New-Item -ItemType Directory -Force (Split-Path -Parent $shotPrefix) | Out-Null
     Get-ChildItem (Split-Path -Parent $shotPrefix) -Filter "$(Split-Path -Leaf $shotPrefix)_p*_t*.bmp" -ErrorAction SilentlyContinue | Remove-Item
 }
+# Endurance only. Keep each game directory and its recovery/config state
+# inside the fresh disposable profile. Prepare every seat before starting
+# the host, so the copies themselves do not consume its admission window.
+function Get-SeatSteamDigest([string]$file) {
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { return [Convert]::ToBase64String($hasher.ComputeHash([IO.File]::ReadAllBytes($file))) }
+    finally { $hasher.Dispose() }
+}
+if ($IsolateSeats -and ($Players -lt 1 -or $Players -gt 4 -or
+    (Get-SeatSteamDigest (Join-Path $game 'steam_api.dll')) -ne
+    (Get-SeatSteamDigest (Join-Path $repo 'target/fake_steam/steam_api.dll')))) {
+    throw 'Isolated seats require one to four fake Steam clients.'
+}
+$launches = @()
 $procs = @()
+$metrics = @()
+if ($MeasureResources -and -not $shotPrefix) { throw 'Set Shots to place the performance file in the test directory.' }
+$slotSnapshot = Join-Path $Root 'bench-slot0.save'
+if ($ResumeSlot -and -not (Test-Path -LiteralPath $slotSnapshot -PathType Leaf)) { throw 'No disposable bench slot to resume.' }
 for ($n = 1; $n -le $Players; $n++) {
     $prof = Join-Path $Root "profile_$n"
     if (Test-Path $prof) { Remove-Item -Recurse -Force $prof }
     New-Item -ItemType Directory -Force (Join-Path $prof '.madgarden\DR2C') | Out-Null
     if ($SkipTutorial) { Set-Content (Join-Path $prof '.madgarden\DR2C\gstats.save') "1 gstats{ ' tutorial-done } <to" -Encoding ascii }
+    if ($ResumeSlot -and $n -eq 1) {
+        Copy-Item -LiteralPath $slotSnapshot -Destination (Join-Path $prof '.madgarden\DR2C\0.save')
+        Copy-Item -LiteralPath (Join-Path $Root 'bench-slot0.slot') -Destination (Join-Path $prof '.madgarden\DR2C\0.slot')
+    }
+    $seatGame = $game
+    $seatConfig = Join-Path $mod 'config'
+    if ($IsolateSeats) {
+        if ($RunMarker -notmatch '^[0-9a-f]{32}$') { throw 'Isolated seats require a fresh run marker.' }
+        Set-Content -LiteralPath (Join-Path $prof 'run.id') -Value $RunMarker -Encoding Ascii
+        $seatGame = Join-Path $prof 'game'
+        $seatConfig = Join-Path $prof 'config'
+        New-Item -ItemType Directory -Path $seatConfig | Out-Null
+        Copy-Item -LiteralPath $game -Destination $seatGame -Recurse -Force
+    }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = Join-Path $game 'prog.exe'
-    $psi.WorkingDirectory = $game
+    $psi.FileName = Join-Path $seatGame 'prog.exe'
+    $psi.WorkingDirectory = $seatGame
     $psi.UseShellExecute = $false
     $ev = $psi.EnvironmentVariables
     $ev['APPDATA'] = $prof
-    $ev['DRTC_ONLINE_CONFIG'] = Join-Path $mod 'config'
+    $ev['DRTC_ONLINE_CONFIG'] = $seatConfig
     $ev['DRTC_ONLINE_FINGERPRINT'] = $state.Fingerprint
     $ev['SteamAppId'] = '252610'; $ev['SteamGameId'] = '252610'
     $ev['DRTC_START_WINDOWED'] = '1'
@@ -57,6 +102,10 @@ for ($n = 1; $n -le $Players; $n++) {
     $ev['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'   # don't take focus from whatever the owner is doing
     $ev['ComSpec'] = 'C:/no-shell-for-test-copies/cmd.exe'   # test copies never open web pages
     $ev['DRTC_FAKE_STEAM'] = "$n"
+    if ($FailOnCrash) {
+        $ev['DRTC_TEST_VOTE_LOG'] = '1'
+        $ev['DRTC_TEST_FAULT'] = '1'
+    }
     $ev['DRTC_TEST_KEEP_FOCUS'] = '1'   # side-by-side windows: a focus loss would pause the game
     if ($n -eq 1 -and -not $NoHost) { $ev['DRTC_TEST_HOST'] = '1' }
     if ($n -eq 1 -and $HostEval) { $ev['DRTC_TEST_EVAL'] = $HostEval }
@@ -66,8 +115,54 @@ for ($n = 1; $n -le $Players; $n++) {
     foreach ($item in @(if ($Env) { $Env -split ';' })) { $who, $kv = $item -split ':', 2; if ([int]$who -eq $n) { $k, $v = $kv -split '=', 2; $ev[$k] = $v } }
     if ($n -gt 1 -and $GuestEval) { $ev['DRTC_TEST_EVAL'] = $GuestEval }
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
-    $procs += [System.Diagnostics.Process]::Start($psi)
-    Start-Sleep -Milliseconds 1500
+    if ($Background) { $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden }
+    $launches += $psi
+}
+try {
+    function Get-SeatFileDigest([string]$Path) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($Path))) }
+        finally { $sha.Dispose() }
+    }
+    # Do not start a guest while the host is still loading the script
+    # dictionary. Check each isolated copy against its prepared game first.
+    # Fail closed on any failure. Never recycle a failed profile or retry it.
+    if ($IsolateSeats) {
+        foreach ($relative in @('deathforth\boot.df','deathforth\charmisc.df','deathforth\weapondef.df',
+                                'deathforth\weapondef\Sycamore_workbench.df','deathforth\mods\online.df',
+                                'deathforth\mods\party.df','dr_online.dll','steam_api.dll')) {
+            $source = Join-Path $game $relative
+            if (-not (Test-Path -LiteralPath $source)) { continue }
+            $expected = Get-SeatFileDigest $source
+            foreach ($psi in $launches) {
+                if ((Get-SeatFileDigest (Join-Path $psi.WorkingDirectory $relative)) -ne $expected) {
+                    throw 'Isolated startup file mismatch'
+                }
+            }
+        }
+    }
+    foreach ($psi in $launches) {
+        $procs += [System.Diagnostics.Process]::Start($psi)
+        if ($IsolateSeats) {
+            $seatRoot = Join-Path $psi.EnvironmentVariables['APPDATA'] '.madgarden\DR2C'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                if ($procs[-1].HasExited -or $clock.Elapsed.TotalSeconds -ge 40) { throw 'Incomplete client startup' }
+                Start-Sleep -Milliseconds 100
+                $boot = Get-Content -LiteralPath (Join-Path $seatRoot 'online.log') -Raw -ErrorAction SilentlyContinue
+                if ($boot -match 'incomplete game scripts|DEATH ERROR|native access fault') { throw 'Client failed startup' }
+                $nativeLogs = Get-ChildItem -LiteralPath $seatRoot -Filter 'dr2c_log*.txt'
+                if ($nativeLogs | Select-String -SimpleMatch 'ERROR: not found at' -Quiet -ErrorAction SilentlyContinue) {
+                    throw 'Interpreter error before admission'
+                }
+            } until ($boot -match 'Steam ready')
+        } else {
+            Start-Sleep -Milliseconds 1500
+        }
+    }
+} catch {
+    foreach ($client in $procs) { if (-not $client.HasExited) { $client.Kill(); [void]$client.WaitForExit(5000) } }
+    throw
 }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Runtime.InteropServices; using System.Drawing;
@@ -81,7 +176,7 @@ public class TwoSnap {
     PostMessage(h, 0x101, (IntPtr)vk, (IntPtr)(1 | (sc << 16) | (1u << 30) | (1u << 31)));
   }
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
-  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   // move a window without activating it (SWP_NOACTIVATE | SWP_NOZORDER); restore a minimized one without focus
   public static void Place(IntPtr h, int x, int y, int w, int hh) {
@@ -105,21 +200,65 @@ function Place-Copies {
         if ($placed[$n]) { continue }
         $pr = $procs[$n - 1]; $pr.Refresh()
         if ($pr.HasExited -or $pr.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        if ($Background) { [TwoSnap]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null; continue }
         $i = $n - 1; $x = $b.X + ($i % $cols) * $cw; $y = $b.Y + [Math]::Floor($i / $cols) * $ch
         [TwoSnap]::Place($pr.MainWindowHandle, $x, $y, $cw, $ch); $placed[$n] = $true; if ($t -le 1) { Write-Host "placed copy $n at $x,$y" }
     }
 }
 Place-Copies
+$testFailures = @()
+if ($IsolateSeats) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $ready = 0
+        for ($idx = 0; $idx -lt $Players; $idx++) {
+            $seatLog = Join-Path $Root "profile_$($idx+1)\.madgarden\DR2C\online.log"
+            if ($procs[$idx].HasExited) { $testFailures += 'Early exit during startup'; break }
+            if (-not (Test-Path -LiteralPath $seatLog)) { continue }
+            $boot = Get-Content -LiteralPath $seatLog -Raw -ErrorAction SilentlyContinue
+            if ($boot -match 'incomplete game scripts|native access fault|DEATH ERROR|admission timeout') {
+                $testFailures += 'Client failed startup'; break
+            }
+            if ($boot -match 'Steam ready') { $ready++ }
+        }
+        if ($testFailures.Count -or $ready -eq $Players) { break }
+        if ($clock.Elapsed.TotalSeconds -ge 45) { $testFailures += 'Client startup timed out'; break }
+        Start-Sleep -Milliseconds 150
+    }
+}
 $t = 0
-while ($t -lt $Seconds) {
+while (-not $testFailures.Count -and $t -lt $Seconds) {
     Start-Sleep -Seconds 1; $t++
+    if ($MeasureResources -and ($t -eq 1 -or ($t % 5) -eq 0 -or $t -eq $Seconds)) {
+        for ($idx = 0; $idx -lt $procs.Count; $idx++) {
+            $process = $procs[$idx]
+            $process.Refresh()
+            if ($process.HasExited) { continue }
+            $metrics += [pscustomobject]@{
+                second=$t; seat=($idx+1); private_bytes=$process.PrivateMemorySize64
+                working_set=$process.WorkingSet64; handles=$process.HandleCount
+                cpu_ms=[math]::Round($process.TotalProcessorTime.TotalMilliseconds)
+            }
+        }
+    }
     if ($t -le 20 -or ($t % 10) -eq 0) { $placed = @{}; Place-Copies }
     foreach ($k in ($presses | Where-Object { $_.At -eq $t })) {
         $code = if ($vk.ContainsKey($k.Key)) { $vk[$k.Key] } else { [int][char]$k.Key.ToUpper() }
         $proc = $procs[$k.Player - 1]; $proc.Refresh(); [TwoSnap]::Key($proc.MainWindowHandle, $code)
     }
 }
-foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+for ($i = 0; $i -lt $procs.Count; $i++) {
+    $p = $procs[$i]
+    if ($p.HasExited) {
+        $testFailures += "Copy $($i+1) exited early with code $($p.ExitCode)"
+    } else {
+        Stop-Process -Id $p.Id -Force
+        [void]$p.WaitForExit(5000)
+    }
+}
+if ($MeasureResources) {
+    $metrics | Export-Csv -NoTypeInformation -Encoding ASCII -LiteralPath (Join-Path (Split-Path -Parent $shotPrefix) 'resources.csv')
+}
 # The copies' own frames (<prefix>_p<n>_t<seconds>.bmp, seconds from each copy's first frame) become
 # <prefix>_t<seconds>_p<n>.png, the names the bench has always used.
 if ($shotPrefix) {
@@ -136,5 +275,18 @@ for ($n = 1; $n -le $Players; $n++) {
     "--- player $n online.log"
     Get-Content (Join-Path $Root "profile_$n\.madgarden\DR2C\online.log") -ErrorAction SilentlyContinue | Select-Object -Last 15
     "--- player $n fake steam"
-    Get-Content (Join-Path $game "fake_steam_$n.log") -ErrorAction SilentlyContinue | Select-Object -Last 10
+    Get-Content (Join-Path $launches[$n-1].WorkingDirectory "fake_steam_$n.log") -ErrorAction SilentlyContinue | Select-Object -Last 10
 }
+if ($FailOnCrash) {
+    for ($n = 1; $n -le $Players; $n++) {
+        $log = Join-Path $Root "profile_$n\.madgarden\DR2C\online.log"
+        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+            $testFailures += "Copy $n produced no log"
+        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault','test: guest fault ','Online disabled: incomplete game scripts','admission timeout, start cancelled' -Quiet) {
+            $testFailures += "Copy $n reported a native failure"
+        }
+    }
+    if ($testFailures.Count) { throw ($testFailures -join [Environment]::NewLine) }
+}
+
+} finally { $runLock.Dispose() }

@@ -12,17 +12,60 @@ constexpr int IconSlot=236;
 static uint8_t icon_slot_saved[0x2e0];static bool icon_slot_held;
 static Marks marks{};
 #include "vote_paint.h"
+#include "vote_splat_sfx.h"
 static int particles;
-static constexpr unsigned flight_ms=110,impact_ms=85;
+static constexpr unsigned flight_ms=drpaint::FlightMs,impact_ms=drpaint::ImpactMs;
 static uint64_t launched[4];
 static bool sounded[4];
 static int pending_choice=-1;
+static void *splat_wav;
+static bool splat_wav_checked;
+struct NativeWave {
+    int32_t channels,sample_rate,bits,frames;
+    const int16_t *data;
+};
+static NativeWave embedded_splat_wav{1,drpaint::SplatSfxRate,16,drpaint::SplatSfxFrames,drpaint::SplatSfxPcm};
+static void play_splat_sfx(int seat){
+    (void)seat;
+    if(!splat_wav_checked){
+        splat_wav_checked=true;
+        const char *dirs[]={game_dir,save_dir};
+        const char *rels[]={"sfx\\vote-splat.wav","vote-splat.wav"};
+        for(const char *dir:dirs){
+            if(!dir||!*dir)continue;
+            for(const char *rel:rels){
+                char path[MAX_PATH];
+                if(snprintf(path,sizeof(path),"%s\\%s",dir,rel)<int(sizeof(path))){
+                    if(void *w=FN(0x40b010,void*,const char*)(path)){splat_wav=w;break;}
+                }
+            }
+            if(splat_wav)break;
+        }
+    }
+    const float sfx_vol=std::clamp(*(const float*)0x4d14b8,0.f,1.f);
+    if(sfx_vol<=.001f)return;
+    void *wav=splat_wav?splat_wav:(*(const int*)0x4d1120==16?(void*)&embedded_splat_wav:nullptr);
+    if(wav&&*(const int*)0x6a9b00!=0){
+        if(FN(0x40b5d0,int,void*,float,float,float,int)(wav,sfx_vol*.85f,1.f,0.f,0)>=0){
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"vote-audio",marks.id,seat,1);
+#endif
+            return;
+        }
+    }
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"vote-audio",marks.id,seat,0);
+#endif
+    eval_local("sfx{ crunch 450 filt! 0.5 q! 0.4 scale! 0.7 pitch! }");
+}
 static void load_paint(){
     if(particles)return;
     eval_local("particles_base_id");
     particles=FN(0x425560,int,void*)((void*)0xa3fb20);
 }
+static Deadline vote_deadline;
 static void accept_marks(const Marks &next){
+    if(!hosting)vote_deadline.sync(next,hold_since?hold_since:GetTickCount64(),peers[0].heartbeat_rtt_ms);
     auto now=GetTickCount64();
     for(int i=0;i<4;i++){
         if(next.id==marks.id&&next.picks[i]==marks.picks[i])continue;
@@ -32,45 +75,27 @@ static void accept_marks(const Marks &next){
     marks=next;
 }
 static void sound_impacts(bool closing=false){
-    bool play=false;
+    int landed=-1;
     for(int i=0;i<4;i++)if(marks.id&&launched[i]&&!sounded[i]&&(closing||GetTickCount64()-launched[i]>=flight_ms)){
-        sounded[i]=true;play=true;
+        sounded[i]=true;landed=i;
     }
-    if(play){
-        eval_local("sfx{ crunch 450 filt! 0.5 q! 0.4 scale! 0.7 pitch! }");
-    }
-}
-static void paint_sprite(int id,int seat,float x,float y,float scale){
-    const auto &color=paint::inks[seat];
-    FN(0x409ca0,void,double,double)(x,y);
-    FN(0x409ce0,void,double)(scale);
-    FN(0x409c60,void,double)(0.);
-    FN(0x409d20,void,float,float,float,float)(color[0],color[1],color[2],1.f);
-    mission::draw_sprite(id,0);
+    if(landed>=0)play_splat_sfx(landed);
 }
 #include "vote_dice.h"
 static bool local_voter(unsigned mask){
     int seat=local_slot();return seat>=0&&seat<4&&(mask&(1u<<seat));
 }
-// The 3, 2, 1 once everyone has picked (vote.h SettleMs), the seconds left to show (0: none). The host counts to its
-// ballot's deadline (settle() brought it forward). A guest starts its own count when the host's marks first show every
-// voter picked, and ends it no later than the vote's own timer (from when the vote opened).
-static uint32_t settle_for;static uint64_t settle_since,prompt_since;
+// Both displays follow the host's settled deadline, including after a reconnect.
 static int settle_seconds(){
-    const auto now=GetTickCount64();
+    const auto now=hold_since?hold_since:GetTickCount64();
     uint64_t end;
     if(hosting){
         if(!ballot.id||ballot.mode!=Timed||pending_choice>=0||dice::roll.id||!all_picked(ballot.members,ballot.picks))return 0;
         end=std::min<uint64_t>(ballot.deadline,now+SettleMs); // (the tick that brings the deadline forward may not have run yet)
     }else{
-        // The host stops counting a voter whose survivor dies during the vote (its marks then show -1 for that seat), so
-        // a guest counts only the voters the host's LivingSeats still has alive.
-        const unsigned voters=prompt.members&(mission::remote_living>=0?unsigned(mission::remote_living):15u);
-        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||!all_picked(voters,marks.picks)){
-            settle_for=0;return 0;
-        }
-        if(settle_for!=prompt.id){settle_for=prompt.id;settle_since=now;}
-        end=std::min<uint64_t>(settle_since+SettleMs,prompt_since+1000ull*prompt.seconds);
+        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||
+           vote_deadline.id!=prompt.id||!all_picked(marks.voters,marks.picks))return 0;
+        end=vote_deadline.end;
     }
     return now<end?int((end-now+999)/1000):0;
 }
@@ -144,15 +169,20 @@ static int choice_button(void *ptr,int event){
         const auto &ink=paint::extents[i];
         float dest=right-(ink.right-paint::width*.5f)*pixel;
         right-=(ink.right-ink.left)*pixel+gap;
-        float t=std::min(1.f,float(now-launched[i])/flight_ms);
+        const uint64_t elapsed=now>=launched[i]?now-launched[i]:0;
+        const uint64_t seed=uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u;
         float y=*(float*)(b+20);
-        if(t<1.f){
-            float radius=8*size/23.f;
-            float start=std::max(left+radius,dest-size*2);
-            float rise=std::clamp(height*.5f-border-gap-radius,0.f,size*.65f);
-            paint_sprite(particles+148,i,start+(dest-start)*t,y-4*t*(1-t)*rise,size/23.f);
+        if(elapsed<flight_ms){
+            const float t=float(elapsed)/float(flight_ms);
+            const float travel=std::max(size*6.5f,width*.48f);
+            const float start_x=std::max(left-size*1.5f,dest-travel);
+            const float start_y=y+(i%2==0?1.f:-1.f)*height*.35f;
+            const float rise=std::max(height*.95f,size*2.2f);
+            paint::flight(particles+63,i,start_x,start_y,dest,y,rise,pixel,t,seed);
         }else{
-            paint::tag(particles+63,i,dest,y,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
+            const auto st=drpaint::sample_impact(elapsed-flight_ms);
+            paint::tag(particles+63,i,dest,y,pixel,seed,1.f,st.sx,st.sy,st.flash,st.drip);
+            if(st.burst<1.f)paint::burst(particles+63,i,dest,y,pixel,st.burst,seed^0x517cc1b727220a95ull);
         }
     }
     memcpy((void*)0x4d10c0,saved,sizeof(saved));
@@ -169,10 +199,16 @@ static void decorate_choices(){
         *(void**)(b+0xe4)=(void*)choice_button;
     }
 }
-static void publish_marks(){
-    Marks now{};now.id=ballot.id;
-    for(int i=0;i<4;i++)now.picks[i]=(ballot.members&(1<<i))?ballot.picks[i]:-1;
-    if(memcmp(&now,&marks,sizeof(now))){accept_marks(now);broadcast(Type::VoteMarks,(uint8_t*)&marks,sizeof(marks));}
+static void publish_marks(uint64_t at){
+    static uint64_t refresh=0;
+    const auto update=snapshot(ballot,at);
+    const bool changed=update.id!=marks.id||update.voters!=marks.voters||
+        memcmp(update.picks,marks.picks,sizeof(marks.picks));
+    if(changed||(ballot.mode==Timed&&at>=refresh)){
+        accept_marks(update);
+        broadcast(Type::VoteMarks,(uint8_t*)&marks,sizeof(marks));
+        refresh=at+1000;
+    }
 }
 static char body[5200],labels[8][80];
 static unsigned receivedParts;
@@ -394,6 +430,7 @@ static void send_icon(){
     broadcast(Type::VoteIcon,(uint8_t*)&host_icon,sizeof(host_icon));
 }
 static void open_host(){
+    npcdlg::close_all();
     int scripted=num(0x13fc);if(scripted<0||scripted>8)return;
     // Native CYOA draws choice zero (OK) when a script supplies no choices.
     int count=std::max(1,scripted);
@@ -467,6 +504,7 @@ static void reopen_choices(){
     }
 }
 static void capture(){
+    if(npcdlg::local_viewing())return;
     if(!modal()||resolving||!num(0x17a0))return;
     int choice=num(0x179c);
     if(hosting&&ballot.id){
@@ -483,7 +521,7 @@ static void capture(){
 }
 }
 static int mission::vote_buttons(int mode){
-    int result=FN(0x4794d0,int,int)(mode);eventvote::capture();return result;
+    int result=FN(0x4794d0,int,int)(mode);eventvote::capture();npcdlg::capture();return result;
 }
 static bool vote_showing(){return eventvote::ballot.id||eventvote::prompt.id;}
 static void dismiss_local_panel(){
@@ -565,15 +603,15 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }
     if(p.type==Type::VoteMarks){
         auto v=mission_value<Marks>(p);
-        if(!prompt.id||v.id!=prompt.id)return false;
-        for(auto pick:v.picks)if(pick < -1||pick>=int(prompt.count))return false;
+        if(!valid_marks(v,prompt))return false;
         accept_marks(v);return true;
     }
     if(p.type==Type::VoteOpen){
         auto o=mission_value<Open>(p);
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
-        prompt=o;last_remote=o.id;prompt_since=GetTickCount64();return true;
+        npcdlg::clear_guest_ui();
+        prompt=o;last_remote=o.id;vote_deadline={};return true;
     }
     if(p.type==Type::VoteClose){
         if(mission_value<uint32_t>(p)!=prompt.id||!prompt.id)return false;
@@ -606,6 +644,10 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 static void test_vote_clicks(){
     using namespace eventvote;
     static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
+       !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
+#endif
     if(!spec||!modal())return;
     const uint32_t id=hosting?ballot.id:prompt.id;
     if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
@@ -671,17 +713,23 @@ static void vote_tick(){
     if(!mission::installed)return;
     sound_impacts();
     if(!hosting){
+        if(npcdlg::guest_viewing())return;
         // (The host's loadout screen before a location waits on its player, so the last resort is a minute.)
         if(lingering&&(!modal()||!host_away||!guest_on_road||GetTickCount64()-linger_since>=60000))end_linger();
         if(displayed&&modal())decorate_choices();
         if(static const char *tv=getenv("DRTC_TEST_GUEST_VOTE");tv&&displayed&&prompt.id&&prompt.count>1&&!dice::roll.id&&
            local_voter(prompt.members)&&prompt.mode==Timed){ // tests only: the guest votes for this choice (0-based) once per timed vote
+#ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
+               !strncmp((const char*)data(),"LEAVING",7))return;
+#endif
             static uint32_t voted;const int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
             if(voted!=prompt.id){voted=prompt.id;Pick p{prompt.id,uint8_t(c)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
                 char l[64];snprintf(l,sizeof(l),"test: guest voted %d",c);log_line(l);}
         }
         return;
     }
+    if(npcdlg::host_viewing())return;
     if(!modal()){mission::dialogue_seat=-1;local_menu=administrative=false;close_host();return;}
     if((!in_shared_run&&!town_session)||!party_active||local_menu){close_host();return;}
     if(resolving){
@@ -693,10 +741,11 @@ static void vote_tick(){
     send_icon();
     if(pending_choice<0)ballot.members=members()&living_seats();
     capture();
-    decorate_choices();if(pending_choice<0)publish_marks();
+    decorate_choices();
     auto now=GetTickCount64();
     if(pending_choice<0){
         ballot.settle(now); // everyone has picked: decided in 3 seconds (vote.h SettleMs)
+        publish_marks(now);
         pending_choice=ballot.result(now);
         if(pending_choice==Ballot::Tie){
             Roll r{};r.id=ballot.id;

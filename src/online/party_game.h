@@ -288,8 +288,15 @@ static void pump_invite(){
     auto invite=queued_invite;queued_invite={};
     ReleaseSRWLockExclusive(&invite_lock);
     if(!invite.lobby)return;
+    // In your own lobby with nobody else: leave it for the friend's (with others there, say so).
+    if(lobby_id&&!pending_call&&!party_active&&invite.deadline>=GetTickCount64()){
+        bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
+        if(!alone){show_invite_status("A friend invited you, but you're in a lobby with others. Leave it to join them.");return;}
+        log_line("Invite accepted: leaving our own empty lobby for the friend's.");leave();
+    }
     if(invite.deadline<GetTickCount64()||lobby_id||pending_call||preview_busy()){
-        log_line("Steam invite expired or another lobby action is active.");return;
+        log_line("Steam invite expired or another lobby action is active.");
+        show_invite_status("Couldn't accept the Steam invite (it expired or another lobby action was busy). Ask for a new one.");return;
     }
     if(invite.sender&&!friend_and_allowed(invite.sender)){show_invite_status("The inviting player is not a Steam friend.");return;}
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
@@ -345,6 +352,10 @@ static void party_number(void *vm){
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
     if(op==60){FN(0x424b00,void,void*,int)(vm,pick_game_mode(arg));return;} // START GAME: pick mode arg
     if(op==61){FN(0x424b00,void,void*,int)(vm,game_mode_count());return;}    // GAME MODE: how many modes
+    if(op>=100&&op<=103){ // inviting: Steam's overlay, copy / refresh friend code, join with a code (kept outside 64..97 stat counters)
+        int r=op==100?invite_code::overlay():op==101?invite_code::copy(false):op==102?invite_code::copy(true):invite_code::join();
+        FN(0x424b00,void,void*,int)(vm,r);return;
+    }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -474,6 +485,7 @@ static void bind_party(){
 }
 static uint8_t *btn(int i){return (uint8_t*)0x6ca300+0x150*i;}
 static void position(uint8_t *b,float x,float y,float w,float h){
+    if(!b)return;
     float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
     *(float*)(b+16)=sw*x;*(float*)(b+20)=sh*y;
     FN(0x41ca70,void,void*,float)(b,sw*w);FN(0x41caf0,void,void*,float)(b,sh*h);
@@ -565,7 +577,9 @@ static const char *lobby_action_label(){
     return open_lobby?"OPEN LOBBY: ON":"OPEN LOBBY: OFF";
 }
 static uint8_t *title_control(void *callback,int tag=-1){
-    for(int i=0;i<*(int*)0x6ca2e0;i++){
+    const int count=*(int*)0x6ca2e0;
+    if(count<0||count>300)return nullptr;
+    for(int i=0;i<count;i++){
         auto b=btn(i);
         if(*(void**)(b+0xe4)==callback&&(tag<0||*(int*)(b+4)==tag))return b;
         if(*(uintptr_t*)(b+0xe4)==0x47b960&&*(void**)(b+0xe8)==callback)return b;
@@ -612,11 +626,55 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int j=0;j<3;j++)position(rows[j],x,y+(j-1)*step,w,h);
     position(button,x,y+2*step,w,h);return true;
 }
+#include "title_exit.h"
+static uint8_t *title_exit_button;
+static bool title_exit_behind_bushes;
+static int title_exit_sign_button(void *ptr,int event){
+    if(event==6)return 1; // no framed button box around the roadside sign
+    if(event==7){
+        if(title_exit_behind_bushes)return 1; // drawn behind foreground bushes in title_bushes_with_exit_sign
+        auto *b=static_cast<uint8_t*>(ptr);
+        const int id=*(const int*)(b+0xfc);
+        const auto *atlas=*(const uint8_t**)0x86ca3c;
+        if(!atlas||id<=0)return 1;
+        uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+        const float native=*(const float*)0x4d14ac;
+        const bool hovered=FN(0x478f80,int,void*)(b)!=0;
+        const float scale=native*1.05f*1.25f*(hovered?1.07f:1.f);
+        auto *t=(double*)0x4d10c0;
+        t[0]=*(const float*)(b+16);
+        t[1]=*(const float*)(b+20)+4.f*1.25f*native*1.05f-(hovered?1.5f*native:0.f);
+        t[3]=t[4]=scale;
+        FN(0x409c60,void,double)(0.);
+        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+        FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+        memcpy((void*)0x4d10c0,saved,sizeof(saved));
+        return 1;
+    }
+    return FN(0x47c050,int,void*,int)(ptr,event);
+}
+static uint8_t *find_title_exit_button(){
+    const int n=*(int*)0x6ca2e0;
+    for(int i=0;i<n;i++){
+        auto *b=btn(i);
+        if(*(const uintptr_t*)(b+0xe0)==0x4d146c)return b;
+    }
+    return nullptr;
+}
+static void configure_title_exit_button(uint8_t *b){
+    if(!b)return;
+    title_exit_button=b;
+    const int base=*(const int*)0x86c888;
+    if(base>0)*(int*)(b+0xfc)=base+0x18;
+    *(int*)(b+8)=0;
+    *(void**)(b+0xe4)=(void*)title_exit_sign_button;
+}
 static bool place_lower_title_menu(uint8_t *extra){
     if(!extra)return false;
     constexpr float x=.201f,w=.267f,old_y=.541f,old_step=.05225f,old_h=.042f;
     // Lower the stock column by a small amount, keeping the stock row spacing and height.
-    constexpr float top_offset=.06775f,y=old_y+top_offset,last_y=y+5*old_step;
+    // EXIT moves out of the left column to the restored roadside sign on the bottom right.
+    constexpr float top_offset=.06775f,y=old_y+top_offset,last_y=y+4*old_step;
     const char *labels[]={"START GAME","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT"};
     uint8_t *rows[6]={nullptr,nullptr,nullptr,extra,nullptr,nullptr};
     const int n=*(int*)0x6ca2e0;
@@ -635,7 +693,8 @@ static bool place_lower_title_menu(uint8_t *extra){
         if(std::abs(*(const float*)(b+16)-sw*x)<(*(const float*)(b+32)+sw*w)*.5f&&
            std::abs(*(const float*)(b+20)-sh*center)<(*(const float*)(b+36)+sh*height)*.5f)return false;
     }
-    for(int j=0;j<6;j++)position(rows[j],x,y+j*old_step,w,old_h);
+    for(int j=0;j<5;j++)position(rows[j],x,y+j*old_step,w,old_h);
+    configure_title_exit_button(rows[5]);
     return true;
 }
 static int (*native_title_logo)(void*,int);
@@ -681,26 +740,42 @@ static void place_title_logo(float multiplayer_bottom){
 static void title_layout(){
     title_logo_scale=0.f;
     int n=*(int*)0x6ca2e0;
-    if(n<2)return;
+    if(n<2||n>300)return;
     for(int j=0;j<n;j++){
         auto b=btn(j);
         if(*(uintptr_t*)(b+0xe8)==0x471fe0){*(void**)(b+0xe8)=(void*)open_mode_screen;*(const char**)(b+0xc8)="START GAME";}
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
-    if(!title_control((void*)toggle)){
-        if(n>289)return;
+    // The native title can be rebuilt while an invite is arriving. Resume a
+    // partial allocation without duplicating cards or dereferencing a failed
+    // allocation. The action helper reserves the last native button slot.
+    auto extra=title_control((void*)open_extra);
+    if(!title_control((void*)toggle)||!extra||!title_control((void*)invite)){
+        int needed=int(!extra)+int(!title_control((void*)toggle))+int(!title_control((void*)invite));
+        for(int i=0;i<8;i++)needed+=!title_control((void*)card,i);
+        if(n+needed>299)return;
         for(int i=0;i<8;i++){
+            if(title_control((void*)card,i))continue;
+#ifdef DRTC_ROAD_BENCH
+            static bool delayed;
+            if(!delayed&&i==3&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TITLE_RETRY")){
+                delayed=true;log_line("test: deferred title construction");return;
+            }
+#endif
+            if(*(int*)0x6ca2e0>=299)return;
             auto b=FN(0x41cb70,uint8_t*,float,float,int,const char*,void*)(0,0,i,i<4?character_labels[i]:name_labels[i-4],(void*)card);
+            if(!b)return;
             *(int*)(b+4)=i;*(int*)(b+8)=128;
         }
-        action_button("INVITE FRIENDS",invite);
-        action_button(lobby_action_label(),toggle);
-        auto extra=action_button("EXTRA",open_extra);
-        extra_in_menu=extra&&(place_lower_title_menu(extra)||place_extra_in_menu(extra));
+        if(!title_control((void*)invite)&&!action_button("INVITE FRIENDS",invite))return;
+        if(!title_control((void*)toggle)&&!action_button(lobby_action_label(),toggle))return;
+        if(!extra){
+            extra=action_button("EXTRA",open_extra);
+            if(!extra)return;
+            extra_in_menu=place_lower_title_menu(extra)||place_extra_in_menu(extra);
+        }
     }
-    auto extra=title_control((void*)open_extra);
-    if(!extra)return;
     auto hide=[](uint8_t *b){
         b[0xbd]=1;
         *(float*)(b+24)=-4.f*FN(0x404e00,float,void)();
@@ -776,6 +851,14 @@ static void title_layout(){
         else place_free(actions[i]);
     }
     if(!extra_in_menu&&!guest_setup)place_free(extra);
+    if(auto *exit_btn=find_title_exit_button()){
+        configure_title_exit_button(exit_btn);
+        if(!guest_setup){
+            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+            const auto g=drexit::layout(sw,sh,*(const float*)0x4d14ac);
+            if(g.box_w>0.f&&g.box_h>0.f)show(exit_btn,g.box_x,g.box_y,g.box_w,g.box_h);
+        }
+    }else title_exit_button=nullptr;
     if(row_fits)place_title_logo(action_y+action_height*.5f);
     layout_kick(full,offset);
 }

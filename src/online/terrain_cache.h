@@ -319,4 +319,60 @@ struct TerrainCache {
         return c?c->solid:-1;
     }
 };
+// Materialize the nearest linked windows before the first predicted step.
+// The source link is still validated for every crossing. Windows are visual
+// cache entries only and cannot authorize a move or bypass a proof.
+struct DoorWindows {
+    struct Entry {
+        uint32_t epoch=0,digest=0;
+        uint8_t room=255;
+        int16_t left=0,top=0;
+        uint16_t width=0,height=0;
+        TileRow tiles[Rows]{};
+    };
+    Entry slots[4]{};
+    unsigned cursor=0;
+    void invalidate(unsigned room){
+        for(auto &e:slots)if(e.room==room)e.epoch=0;
+    }
+    const Entry *find(const TerrainCache &cache,uint8_t room,int left,int top)const{
+        if(!cache.epoch||!cache.ready(room))return nullptr;
+        const auto &r=cache.rooms[room];
+        for(const auto &e:slots)if(e.epoch==cache.epoch&&e.room==room&&e.digest==r.digest&&
+            e.left==left&&e.top==top&&e.width==r.width&&e.height==r.height)return &e;
+        return nullptr;
+    }
+    void warm(const TerrainCache &cache,const Frame &f,const Actor *walker=nullptr,int dx=0,int dy=0){
+        if(cache.epoch!=f.epoch||!cache.ready(f.room))return;
+        unsigned seen=0;
+        const unsigned n=std::min<unsigned>(f.door_count,DoorSites);
+        unsigned order[DoorSites]{};
+        for(unsigned i=0;i<n;i++)order[i]=i;
+        if(walker&&!f.spectator&&walker->room==f.room&&walker->seat==f.seat){
+            const int x=int(walker->x)/64-f.left+dx*2/127;
+            const int y=int(walker->y)/64-f.top+dy*2/127;
+            std::sort(order,order+n,[&](unsigned a,unsigned b){
+                const int da=door_distance(f.doors[a],x,y),db=door_distance(f.doors[b],x,y);
+                return da!=db?da<db:a<b;
+            });
+        }
+        for(unsigned k=0;k<n;++k){
+            const auto &d=f.doors[order[k]];
+            const auto *l=cache.link(f.room,f.left+d.column,f.top+d.row,f.links_digest);
+            if(!l||!l->resolved||!cache.ready(l->destination))continue;
+            const auto &r=cache.rooms[l->destination];
+            const int left=std::clamp(int(l->entry_column)-Columns/2,0,std::max(0,int(r.width)-Columns));
+            const int top=std::clamp(int(l->entry_row)-Rows/2,0,std::max(0,int(r.height)-Rows));
+            if(++seen>4)break;
+            if(find(cache,l->destination,left,top))continue;
+            auto &e=slots[cursor++%4];e.epoch=0;
+            if(cache.window(l->destination,r.width,r.height,int16_t(left),int16_t(top),e.tiles)){
+                e.epoch=f.epoch;e.digest=r.digest;e.room=l->destination;
+                e.width=r.width;e.height=r.height;e.left=int16_t(left);e.top=int16_t(top);
+            }
+            break; // At most one expansion per committed scene.
+        }
+    }
+};
+
 }

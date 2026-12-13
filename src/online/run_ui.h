@@ -93,31 +93,36 @@ struct NativeRoadLayer {
     float parallax;
 };
 static_assert(sizeof(NativeRoadTile)==0x18&&sizeof(NativeRoadLayer)==0x190);
+static_assert(offsetof(NativeRoadLayer,parallax)==0x18c);
 static drroad::SceneryLayer road_layers[drroad::Layers],guest_road_layers[drroad::Layers];
 static uint64_t road_layer_revision[drroad::Layers],next_road_revision;
 static uint32_t road_generation,guest_road_generation;
 static uint8_t guest_road_layers_ready;
-static uint64_t road_scenery_at,guest_road_motion_at;
+static uint64_t road_scenery_at;
 static drroad::Motion road_motion_sent,guest_road_motion;
-static float road_motion_error;
+static drroad::TripClock road_trip;
+#ifdef DRTC_ROAD_BENCH
+static drroad::TripClock unadjusted_trip;
+#endif
+static drroad::WeatherClock road_weather_clock;
+static drroad::Rain road_rain;
 static void reset_road_scenery(){
+    road_weather_clock={};road_rain.count=0;road_rain.generation=0;
     guest_road_generation=0;guest_road_layers_ready=0;
-    guest_road_motion={};guest_road_motion_at=0;road_motion_error=0.f;
-}
-static float guest_trip(uint64_t now){
-    const float elapsed=float(now-guest_road_motion_at);
-    return guest_road_motion.trip+guest_road_motion.velocity*std::min(elapsed,300.f)+
-           road_motion_error*std::max(0.f,1.f-elapsed*.01f);
+    guest_road_motion={};road_trip={};
+#ifdef DRTC_ROAD_BENCH
+    unadjusted_trip={};
+#endif
 }
 static bool receive_road_motion(const drnet::Packet &packet,uint64_t now,bool stale){
     drroad::Motion motion{};memcpy(&motion,packet.body,sizeof(motion));
     if(!drroad::valid(motion))return false;
     if(stale)return true;
-    // The host and guest's simulated latency can differ. Age extrapolation
-    // follows the received timeline, then fades small corrections over 100 ms.
-    const float error=guest_road_motion.generation==motion.generation?guest_trip(now)-motion.trip:0.f;
-    road_motion_error=std::abs(error)<=64.f?error:0.f;
-    guest_road_motion=motion;guest_road_motion_at=now;
+    road_trip.accept(motion,now,peers[0].heartbeat_rtt_ms);
+#ifdef DRTC_ROAD_BENCH
+    unadjusted_trip.accept(motion,now,0);
+#endif
+    guest_road_motion=motion;
     return true;
 }
 static bool receive_road_scenery(const drnet::Packet &packet){
@@ -134,13 +139,21 @@ static uint32_t road_scene_digest(const drroad::SceneryLayer (&layers)[drroad::L
     return drlight::hash_bytes(2166136261u,layers,sizeof(layers));
 }
 static void publish_road_scenery(uint64_t now){
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&road_generation){
+        float x=*(const float*)0x79db70;
+        if(x>=-10000000.f&&x<=10000000.f)
+            animlog::event(animlog::open(save_dir),mission::monotonic_us(),"road-trip",road_generation,int(std::round(x*100.f)),0);
+    }
+#endif
     const auto *native=*reinterpret_cast<const NativeRoadLayer* const*>(0x79db80);
     if(!native||now-road_scenery_at<100)return;
-    const bool fresh=!road_generation||now-road_scenery_at>500;
-    if(fresh&&++road_generation==0)++road_generation;
     const float trip=*(const float*)0x79db70;
+    if(!(trip>=-10000000.f&&trip<=10000000.f))return;
+    const bool fresh=drroad::new_trip(road_motion_sent,trip,now-road_scenery_at);
+    if(fresh&&++road_generation==0)++road_generation;
     const float velocity=fresh?0.f:(trip-road_motion_sent.trip)/float(now-road_scenery_at);
-    const drroad::Motion motion{road_generation,trip,std::clamp(velocity,-4.f,4.f)};
+    const drroad::Motion motion{road_generation,*(const uint32_t*)0x530320,trip,std::clamp(velocity,-4.f,4.f)};
     if(!drroad::valid(motion))return;
     // Sample motion at 10 Hz and scan the layer array on alternating samples.
     static bool scan_next;
@@ -259,6 +272,12 @@ static void host_road_hud(){
             hud.supplies_y=int16_t(std::clamp(int(y/h*1000.f),0,1000));copy_text(hud.supplies,sizeof(hud.supplies),label);
         }
     }
+    uint8_t active_mask=0;
+    for(int i=0;i<4;++i){
+        const int id=mission::road_team[i];
+        if(id>0&&id<=255&&mission::alive_on_team(id))active_mask|=uint8_t(1u<<i);
+    }
+    hud.portraits=drroad::portrait_mask(hud.portraits,hud.gauges,active_mask);
     auto coordinate=[](double value,float size,int low,int high){
         return int16_t(std::clamp(value/size*1000.,double(low),double(high)));
     };
@@ -313,6 +332,9 @@ static void host_road_hud(){
     hud.backdrop=1;hud.away=host_away();
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.weather=mission::native_weather();
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_RAIN"))hud.weather=1000;
+#endif
     hud.colour_phase=road_hud_sent.colour_phase;
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
@@ -437,6 +459,15 @@ static void guest_road_hud(){
     int members[8],n=0;
     for(int i=0;i<8;i++)if(mission::crew[i].id&&(road_hud.portraits&(1u<<i)))members[n++]=i;
     if(!n)return;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_HUD_LOG")){
+        static uint32_t seen;
+        if(seen!=guest_road_generation){
+            seen=guest_road_generation;char msg[64];
+            snprintf(msg,sizeof(msg),"test: guest road portraits %d",n);log_line(msg);
+        }
+    }
+#endif
     // Each member is drawn by the game's own road portrait (0x4b1bb0: face, health heart, morale face, name), as
     // the host's widget draws it, from the spare character slot 255 filled with that member's look, health and
     // stats, then put back.
@@ -510,11 +541,6 @@ static TitlePatch title_patches[]={
     {0xab1d75,4,{0x74,0x1c,0xab,0x00},{0xf0,0x44,0x4d,0x00}},
     {0xab1d99,10,{0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90},{0x83,0xfb,0x20,0x7e,0x05,0xbb,0x20,0x00,0x00,0x00}},
     {0xab2e75,4,{0x70,0x1c,0xab,0x00},{}},
-    // Protocol 39: the copy has nops where the road screen draws its particles; the road's rain is on layers 3 and 4
-    // (0x435170 spawns them on 4, its update moves some behind to 3), so those two calls to _particles_draw_ex
-    // (0x41f280) come back while the guest draws.
-    {0xab1eb6,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xc5,0xd3,0x96,0xff}},
-    {0xab2389,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xf2,0xce,0x96,0xff}},
     {0xab1ee3,5,{0xe8,0xc8,0x07,0x00,0x00},{0xa1,0xf8,0x02,0xa1,0x00}}, // call 0xab26b0 -> mov eax,[0xa102f8]
     {0xab2390,1,{0x35},{0x30}},                                          // lea edx,[ebx+0x35] -> [ebx+0x30]
     {0xab1df5,4,{0x77,0x08,0x00,0x00},{0x37,0x26,0x98,0xff}},            // call 0xab2670 -> call 0x434430
@@ -533,8 +559,6 @@ static bool title_road_known(){
            memcmp((void*)0xab2e0d,theme,sizeof(theme)))return 0;
         if(memcmp((void*)0xab1d68,"\xd8\x0d",2)||memcmp((void*)0xab1d73,"\xd8\x25",2)||memcmp((void*)0xab2e73,"\xd8\x0d",2))return 0;
         if(memcmp((void*)0xab2e17,"\xc7\x05\xb0\x62\x9d\x00\x00\x00\x00\x00",10))return 0; // weather 0x9d62b0 = 0
-        // the particle draws' arguments (layers 3 and 4) just before the nops
-        if(memcmp((void*)0xab1e9f,"\xc7\x44\x24\x0c\x03\x00\x00\x00",8)||memcmp((void*)0xab2372,"\xc7\x44\x24\x0c\x04\x00\x00\x00",8))return 0;
         if(*(const float*)0x4d44d0!=.5f||*(const float*)0x4d44f0!=80.f)return 0;
         const auto address=uint32_t(reinterpret_cast<uintptr_t>(&one));
         memcpy(title_patches[3].host,&address,4);
@@ -621,15 +645,28 @@ static void __cdecl title_road_frame(){
         dst.base=src.base;dst.stride=src.stride;dst.parallax=src.parallax;
         for(unsigned j=0;j<drroad::Tiles;++j)dst.tiles[j].tile=src.tiles[j];
     }
+    // The title offsets the car from the moving road to centre it between
+    // menu widgets. A guest watching gameplay needs the host's trip for both.
+    static const bool separate_trip=!memcmp((void*)0xab1f05,"\xd9\x05\x90\x1c\xab\x00",6)&&
+                                    !memcmp((void*)0xab2ecb,"\xd9\x1d\x90\x1c\xab\x00",6);
+    auto *car_trip=separate_trip?reinterpret_cast<float*>(0xab1c90):nullptr;
+    const float saved_car_trip=car_trip?*car_trip:0.f;
     const auto *saved_parallax=parallax;
     const float saved_trip=trip;const uint32_t saved_theme=theme_pick;
-    trip=guest_trip(GetTickCount64());theme_pick=theme;
+    const uint64_t draw_time=GetTickCount64();
+    trip=road_trip.at(draw_time);theme_pick=theme;
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"road-trip",
+        guest_road_generation,int(std::round(trip*100.f)),int(std::round(unadjusted_trip.at(draw_time)*100.f)));
+#endif
+    if(car_trip)*car_trip=trip;
     parallax=scene;
     if(static const bool test=getenv("DRTC_TEST_ROAD_SCENERY")!=nullptr;test){
         static uint64_t logged;const uint64_t now=GetTickCount64();
         if(now-logged>=1000){logged=now;char line[116];snprintf(line,sizeof(line),"test: remote road scene %u trip %.2f layout %08x",guest_road_generation,trip,road_scene_digest(guest_road_layers));log_line(line);}
     }
     draw_road_cast(draw);
+    if(car_trip)*car_trip=saved_car_trip;
     parallax=saved_parallax;trip=saved_trip;theme_pick=saved_theme;
 }
 static void title_road_draw(){
@@ -651,39 +688,43 @@ static void title_road_draw(){
     title_framing(false);memset((void*)0xab2e1d,0,4);
     if(car){pick[0]=saved[0];pick[1]=saved[1];pick[2]=saved[2];memcpy(light,saved_light,sizeof(saved_light));}
 }
-// Rain on a guest's road (Protocol 39). The host's road update (0x435720, from 0x4358d2) spawns the road's own drops
-// (0x435170: screen-space streaks, layer 4, updated by 0x435510, which reads the car's speed 0xa10308 and type
-// 0xa102f8): 15 a frame from weather 1, 15 x weather a frame from 1/15, otherwise one drop at one-in-int((2 - weather)
-// x 5). The guest does the same once per game frame (0x530320) while it shows the road, with a seed of its own in the
-// game's random word (0x567f60) and the host's speed and car for that moment. The particles move, age and join the
-// draw order only in _particles_update (0x41f140), which runs in _update; the title doesn't run that, so the guest runs
-// it once a game frame while it rains and for three seconds after (the drops' life), then leaves the pool to its own
-// game again (a location's _update).
-static bool road_rain_known(){
-    static const bool known=!memcmp((void*)0x435170,"\x53\x83\xec\x38\xdb\x05\x3c\xc9\x86\x00",10)&&
-                            !memcmp((void*)0x4352b7,"\xc7\x83\xd4\x00\x00\x00\x10\x55\x43\x00",10)&&
-                            !memcmp((void*)0x41f140,"\x57\x56\x53\x83\xec\x10",6);
-    return known;
-}
-static void guest_rain(){
-    static uint32_t last,seed=0x2545f491u,dry_frames=9999;
-    const uint32_t now=*(const uint32_t*)0x530320;const uint32_t frames=std::min<uint32_t>(now-last,4);last=now;
-    const float w=road_hud.weather*.001f;
-    dry_frames=w?0:dry_frames+frames;
-    if(!frames||dry_frames>180||!road_rain_known())return;
-    const uint32_t saved=*(uint32_t*)0x567f60,speed=*(uint32_t*)0xa10308,car=*(uint32_t*)0xa102f8;
-    *(uint32_t*)0x567f60=seed;*(uint32_t*)0xa10308=road_hud.speed;*(uint32_t*)0xa102f8=road_hud.car;
-    for(uint32_t f=0;f<frames;f++){
-        int drops;const float n=w>0?15.f*w:0.f;
-        if(!w)drops=0;
-        else if(w>=1.f)drops=15;
-        else if(n>=1.f)drops=int(std::ceil(n));
-        else drops=FN(0x405f50,int,int)(int((2.f-w)*5.f))?1:0;
-        for(int i=0;i<drops;i++)FN(0x435170,void,void)();
-        FN(0x41f140,void,void)();
+// Render at the foreground layer, after the car and before bushes and HUD.
+// Only the weather and motion come from the host. No native particle update
+// runs on the guest title screen, including during disconnect and dry-out.
+static void guest_rain(int bush_y){
+    auto &rain=road_rain;
+    static drblood::Mrand rng{0x2545f491u};
+    const float scale=*(float*)0x4d14ac;
+    if(!(scale>0.f)||!std::isfinite(scale))return;
+    const float w=FN(0x404e00,float,void)()/scale;
+    const float scroll=guest_road_motion.generation==guest_road_generation?
+        std::clamp(guest_road_motion.velocity*16.67f,-10.f,10.f):0.f;
+    auto &clock=road_weather_clock;
+    if(!guest_road_generation||guest_road_motion.generation!=guest_road_generation)return;
+    rain.advance(guest_road_generation,clock.advance(guest_road_generation,guest_road_motion.tick,GetTickCount64()),road_hud.weather,w,
+                 std::max(0.f,float(bush_y)-48.f)+54.f,scroll,rng);
+    if(!rain.count||!*(void**)0x86ca3c)return;
+    const int base=*(const int*)0x86c88c;
+    if(base<=0||base>=mission::sprites()-78)return;
+    uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+    for(unsigned i=0;i<rain.count;++i){
+        const auto &d=rain.drops[i];
+        if(d.x<-16.f||d.x>w+16.f)continue;
+        const float size=d.splash?.25f+.08f*(5-d.splash):1.f;
+        mission::set_position(d.x*scale,d.y*scale,size*scale);
+        if(!d.splash)FN(0x409c60,void,double)(FN(0x41d4e0,float,float,float)(d.vx,10.f));
+        FN(0x409d20,void,float,float,float,float)(.85f,.86f,1.f,d.splash?.10f*d.splash:.62f);
+        mission::draw_sprite(base+(d.splash?78:8),0);
     }
-    seed=*(uint32_t*)0x567f60;
-    *(uint32_t*)0x567f60=saved;*(uint32_t*)0xa10308=speed;*(uint32_t*)0xa102f8=car;
+    memcpy((void*)0x4d10c0,saved,sizeof(saved));
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_RAIN")){
+        static uint32_t last;
+        if(last!=guest_road_generation){
+            last=guest_road_generation;log_line("test: guest road rain drawing");
+        }
+    }
+#endif
 }
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
@@ -697,7 +738,6 @@ static void __cdecl title_scenery(){
     }
     if(!victory_road&&eventvote::panel_up()&&!road_hud.backdrop)return;
     if(title_road_known()){
-        guest_rain(); // Road-backed events advance weather just as the driving screen does.
         title_road_draw();return;
     }
     // Another runtime's title road: its own car, raised by a share of the height tuned at 1024x576.
@@ -708,6 +748,22 @@ static void __cdecl title_scenery(){
     FN(0x47c7d0,void,void)(); // the scenery's sprites are batched: draw them while the shift applies
     glMatrixMode(GL_MODELVIEW);glPopMatrix();
 }
+// The scenery callback can centre the vehicle again after preparing the
+// title layers. Drop only this relative X translation on a guest road.
+static void __cdecl title_car_offset(double x,double y){
+#ifdef DRTC_ROAD_BENCH
+    if(draw_remote_road&&getenv("DRTC_TEST_ROAD_SCENERY")){
+        static uint64_t logged;
+        const uint64_t now=GetTickCount64();
+        if(now-logged>=1000){
+            logged=now;
+            const auto *t=reinterpret_cast<const double*>(0x4d10c0);
+            char line[120];snprintf(line,sizeof(line),"test: road origin %.2f shift %.2f scale %.2f",t[0],x,t[3]);log_line(line);
+        }
+    }
+#endif
+    FN(0x409f10,void,double,double)(draw_remote_road?0.:x,y);
+}
 static void __cdecl title_car_position(double x,double y){
     FN(0x409c70,void,double,double)(x,y);
     if(at_title()&&!guest_road_view()&&run_ending!=3){
@@ -715,6 +771,45 @@ static void __cdecl title_car_position(double x,double y){
         const double shift=.0125*FN(0x404e00,float,void)();
         *reinterpret_cast<double*>(0x4d10c0)+=shift;
     }
+}
+// Runs right before _draw_road_layer draws the foreground bush silhouette (layer 2)
+// inside the title road renderer (0xab2396), so the restored green EXIT signpost
+// sits behind the scrolling bushes on the bottom right.
+__attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,int y_off){
+    if(layer==2&&draw_remote_road)guest_rain(y_off);
+    if(layer==2&&at_title()&&!guest_road_view()&&!draw_remote_road&&run_ending!=3&&
+       title_exit_button&&!title_exit_button[0xbd]&&*(const float*)(title_exit_button+24)>=-100.f){
+        const int id=*(const int*)(title_exit_button+0xfc);
+        const auto *atlas=*(const uint8_t**)0x86ca3c;
+        const float road_scale=*(const float*)0x4d14ac;
+        if(atlas&&id>0&&id<mission::sprites()&&road_scale>0.f){
+            uint8_t saved_turtle[96];memcpy(saved_turtle,(void*)0x4d10c0,sizeof(saved_turtle));
+            float saved_color[4];memcpy(saved_color,(void*)0x4d1110,sizeof(saved_color));
+            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+            const auto g=drexit::layout(sw,sh,road_scale/1.05f,float(y_off));
+            const bool hovered=FN(0x478f80,int,void*)(title_exit_button)!=0;
+            const float scale=road_scale*g.sign_scale*(hovered?1.07f:1.f);
+            const float lift=hovered?1.5f*road_scale:0.f;
+            auto *t=(double*)0x4d10c0;
+            t[0]=g.scene_x*road_scale;
+            t[1]=g.scene_y*road_scale-lift;
+            t[3]=t[4]=scale;
+            FN(0x409c60,void,double)(0.);
+            const auto *amb=(const float*)0x9d62d0;
+            if(hovered){
+                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+            }else{
+                FN(0x409d20,void,float,float,float,float)(
+                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
+                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
+                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
+            }
+            FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+            memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
+            memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
+        }
+    }
+    reinterpret_cast<void(__attribute__((regparm(2))) *)(int,int)>(0x434430)(layer,y_off);
 }
 static bool replace_title_call(uintptr_t call,uintptr_t original,uintptr_t replacement){
     auto *site=reinterpret_cast<uint8_t*>(call);
@@ -735,6 +830,8 @@ static bool install_title_scenery(){
     // The runtime's title renderer also backs the guest's road. The position hook checks both screens.
     if(title_road_known()){
         replace_title_call(0xab205e,0x409c70,reinterpret_cast<uintptr_t>(title_car_position));
+        replace_title_call(0xab207b,0x409f10,reinterpret_cast<uintptr_t>(title_car_offset));
+        title_exit_behind_bushes=replace_title_call(0xab2396,0x434430,reinterpret_cast<uintptr_t>(title_bushes_with_exit_sign));
         if(!replace_title_call(0xab2ef8,0xab1d10,reinterpret_cast<uintptr_t>(title_road_frame)))
             log_line("Guest road layer hook unavailable.");
     }

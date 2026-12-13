@@ -13,16 +13,22 @@
 #include "combat_fx.h"
 #include "float_text.h"
 #include "fire.h"
+#include "npc_dialogue.h"
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(72);
+DRTC_PROTOCOL_VERSION(77);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
+static_assert(UnreliableHeaderBytes+sizeof(drmission::ActorMotion)<=MaxPacketBytes);
+static_assert(UnreliableHeaderBytes+sizeof(drfx::Frame)<=MaxPacketBytes);
+static_assert(HeaderBytes+sizeof(drnpc::Open)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Text)<=MaxPacketBytes &&
+              HeaderBytes+sizeof(drnpc::Icon)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Close)<=MaxPacketBytes &&
+              HeaderBytes+sizeof(drnpc::Action)<=MaxPacketBytes);
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 enum class UnreliableStatus : uint8_t { Accepted, Stale, Invalid };
 // stream 2: the host's location terrain (Protocol 27), its own ordered reliable stream on the lowest-priority lane.
@@ -31,15 +37,41 @@ inline uint32_t rd32(const uint8_t *b){return uint32_t(b[0])|uint32_t(b[1])<<8|u
 inline void wr32(uint8_t *b,uint32_t v){for(int i=0;i<4;i++)b[i]=uint8_t(v>>(i*8));}
 inline uint64_t rd64(const uint8_t *b){return uint64_t(rd32(b))|(uint64_t(rd32(b+4))<<32);}
 inline void wr64(uint8_t *b,uint64_t v){wr32(b,uint32_t(v));wr32(b+4,uint32_t(v>>32));}
+// Local scheduling only. The caller must still check membership, owner,
+// access, content and the recovery deadline before opening a connection.
+struct RecoveryRetry {
+    uint64_t due=0;
+    unsigned delay=250;
+    bool poll(uint64_t now,bool connected){
+        if(connected||now<due)return false;
+        due=now+delay;
+        if(delay<2000)delay*=2;
+        return true;
+    }
+};
+// Only the host advances simulation. Guests display the remaining seconds
+// and stay frozen until the matching reliable Continue arrives.
+struct ResumeCountdown {
+    uint64_t deadline=0;
+    bool active()const{return deadline!=0;}
+    bool begin(uint32_t generation,uint32_t expected,uint64_t now){
+        if(!generation||generation!=expected||active())return false;
+        deadline=now+5000;
+        return true;
+    }
+    unsigned seconds(uint64_t now)const{
+        return now>=deadline?0:unsigned(std::min<uint64_t>(5,1+(deadline-now-1)/1000));
+    }
+};
 namespace recovery_wire {
-enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch};
+enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch,ResumeInFive};
 inline bool valid(bool receiver_is_host,const uint8_t *body,size_t size){
     if(!body||size!=5)return false;
     auto op=body[0];auto value=rd32(body+1);
     if(receiver_is_host)return (op==Skip||op==Applied||op==SceneOK||op==SceneMismatch)&&value;
     if(op==Policy)return !value||(value>=120&&value<=300);
     if(op==Run)return true;
-    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck)&&value;
+    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck||op==ResumeInFive)&&value;
 }
 inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
     return start&&seconds&&now>=start&&now-start>=uint64_t(seconds)*1000;
@@ -47,7 +79,7 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
 }
 // Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
 constexpr uint8_t StartCountdownSeconds=5;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::CombatFx&&t!=Type::ReservedReadyUp;}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::NpcAction&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -57,6 +89,29 @@ inline bool valid_door_proof(const DoorProof &d,uint32_t motion_frame){
     return d.frame && d.frame<=motion_frame && (!d.patch_ticket||d.patch_ticket<motion_frame) &&
            d.left>=0 && d.top>=0 && d.left<512 && d.top<512;
 }
+inline bool cosmetic_type(Type t){return t==Type::FloatText||t==Type::PainGlyph||t==Type::FireSmoke;}
+#pragma pack(push,1)
+template<class T> struct Cosmetic {uint64_t seq;T value;};
+#pragma pack(pop)
+template<class T> struct Repeats {
+    using Event=Cosmetic<T>;
+    static constexpr unsigned Limit=(MaxPacketBytes-UnreliableHeaderBytes)/sizeof(Event);
+    Event events[Limit]{};
+    uint64_t at[Limit]{},serial=0,next=0;
+    unsigned count=0;
+    void pop(){
+        --count;memmove(events,events+1,count*sizeof(Event));memmove(at,at+1,count*sizeof(*at));
+    }
+    void add(const T &v,uint64_t now){
+        if(count==Limit)pop();
+        events[count]={++serial,v};at[count++]=now;next=0;
+    }
+    size_t due(uint32_t epoch,uint8_t room,uint64_t now){
+        while(count&&(events[0].value.epoch!=epoch||events[0].value.room!=room||now-at[0]>200))pop();
+        if(!count||now<next)return 0;
+        next=now+55;return sizeof(Event)*count;
+    }
+};
 inline size_t body_bytes(Type t){
     switch(t){
     case Type::MissionActorRemovals:return sizeof(drmission::ActorRemovals);
@@ -67,14 +122,19 @@ inline size_t body_bytes(Type t){
     case Type::RoomTint:return sizeof(drlight::RoomTint);
     case Type::RoomSigns:return sizeof(drtile::Sign);
     case Type::CombatFx:return sizeof(drfx::Frame);
+    case Type::NpcOpen:return sizeof(drnpc::Open);
+    case Type::NpcText:return sizeof(drnpc::Text);
+    case Type::NpcIcon:return sizeof(drnpc::Icon);
+    case Type::NpcClose:return sizeof(drnpc::Close);
+    case Type::NpcAction:return sizeof(drnpc::Action);
     case Type::RoadHud:return sizeof(drroad::Hud);
     case Type::RoadScenery:return sizeof(drroad::SceneryLayer);
     case Type::RoadMotion:return sizeof(drroad::Motion);
     case Type::StartCountdown:return 1; // host to guests: seconds left (0 clears the display)
     case Type::VoteIcon:return sizeof(drvote::Icon); // host to guests: the open event's picture
-    case Type::FloatText:return sizeof(drfloat::Text); // host to guests: a line over a thing (Protocol 42)
-    case Type::PainGlyph:return sizeof(drfloat::Glyph); // host to guests: a hurt survivor's pain glyph (Protocol 45)
-    case Type::FireSmoke:return sizeof(drfire::Smoke); // host to guests: a fire's hurt smoked, with drift
+    case Type::FloatText:return sizeof(Cosmetic<drfloat::Text>); // host to guests: a line over a thing (Protocol 42)
+    case Type::PainGlyph:return sizeof(Cosmetic<drfloat::Glyph>); // host to guests: a hurt survivor's pain glyph (Protocol 45)
+    case Type::FireSmoke:return sizeof(Cosmetic<drfire::Smoke>); // host to guests: a fire's hurt smoked, with drift
     case Type::StaticLight:return sizeof(drlight::StaticFragment);
     case Type::LiveLight:return sizeof(drlight::Fragment);
     case Type::LiveEmitters:return sizeof(drlight::Emitters);
@@ -106,9 +166,10 @@ inline size_t body_bytes(Type t){
 }
 // Newest-wins state that may be lost: host->guest PlayerMotion and ActorMotion, guest->host MissionInput.
 // Each travels only in its own direction (Session::accept_unreliable) and never on the reliable lane.
-inline bool unreliable_type(Type t){return t==Type::CombatFx||t==Type::RoadMotion||t==Type::LiveLight||t==Type::LiveEmitters||t==Type::BloodEvents||t==Type::RoomPrefetch||t==Type::PlayerMotion||t==Type::ActorMotion||t==Type::MissionInput;}
+inline bool unreliable_type(Type t){return cosmetic_type(t)||t==Type::CombatFx||t==Type::RoadMotion||t==Type::LiveLight||t==Type::LiveEmitters||t==Type::BloodEvents||t==Type::RoomPrefetch||t==Type::PlayerMotion||t==Type::ActorMotion||t==Type::MissionInput;}
 // Body size check. ActorMotion carries only its used poses: header plus whole poses, up to the full record.
 inline bool body_size_ok(Type t,size_t n){
+    if(cosmetic_type(t))return n&&n<=MaxPacketBytes-UnreliableHeaderBytes&&n%body_bytes(t)==0;
     if(t==Type::MissionFrame)return n>=sizeof(drmission::Frame) && n<=sizeof(drmission::ArtFrame) &&
         (n-sizeof(drmission::Frame))%sizeof(drmission::ArtEdit)==0;
     if(t==Type::PlayerMotion)return n==sizeof(drmission::PlayerMotion)||n==sizeof(drmission::PlayerMotion)+sizeof(DoorProof);
@@ -121,7 +182,7 @@ inline bool body_size_ok(Type t,size_t n){
     return n==body_bytes(t);
 }
 inline bool reliable_body_size_ok(Type t,size_t n){
-    return t==Type::MissionFrame?body_size_ok(t,n):n==body_bytes(t);
+    return !cosmetic_type(t)&&(t==Type::MissionFrame?body_size_ok(t,n):n==body_bytes(t));
 }
 inline bool decode(const void *data,size_t bytes,Packet &out){
     if(!data||bytes<HeaderBytes||bytes>MaxPacketBytes)return false;
@@ -155,8 +216,8 @@ inline size_t encode_unreliable(uint8_t *dst,Type type,uint64_t useq,const uint8
     return UnreliableHeaderBytes+size;
 }
 struct Session {
-    drlight::ReplayWindow light_fragments,light_emitters,blood_events;
-    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0,urx_fx=0;uint8_t nonce[16]={};
+    drlight::ReplayWindow light_fragments,light_emitters,blood_events,combat_fx,cosmetics;
+    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0;uint8_t nonce[16]={};
     uint8_t fingerprint[FingerprintBytes]={};
     static void derive_unreliable_nonce(const uint8_t base[16],bool host_to_guest,uint8_t out[16]){
         static constexpr uint8_t H2G[16]={0x55,0x4d,0x48,0x32,0x47,0xa5,0x5a,0xc3,0x3c,0x96,0x69,0x0f,0xf0,0x1e,0xe1,0x7b};
@@ -165,21 +226,24 @@ struct Session {
         for(int i=0;i<16;i++)out[i]=uint8_t(base[i]^mask[i]);
     }
     void begin(bool is_host,const uint8_t fp[32],const uint8_t seed[16]){
-        light_fragments={};light_emitters={};blood_events={};
-        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=urx_fx=0;
+        light_fragments={};light_emitters={};blood_events={};combat_fx={};cosmetics={};
+        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=0;
         memcpy(fingerprint,fp,32);memset(nonce,0,16);if(host)memcpy(nonce,seed,16);
     }
-    // A guest receives only PlayerMotion and ActorMotion, a host only MissionInput, each under its own
+    // A guest receives host streams, a host only MissionInput, each under its own
     // direction nonce. The sender numbers all its unreliable packets with one counter (utx); the receiver keeps
     // a newest-wins counter per type (urx, urx_actors), so a reordered packet of one type never discards the
     // other. Older or repeated counters are Stale.
     UnreliableStatus accept_unreliable(const Packet &p){
-        const bool type_ok=host?p.type==Type::MissionInput:(p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch||p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents||p.type==Type::RoadMotion||p.type==Type::CombatFx);
-        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:p.type==Type::CombatFx?urx_fx:urx;
+        const bool type_ok=host?p.type==Type::MissionInput:(cosmetic_type(p.type)||p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch||p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents||p.type==Type::RoadMotion||p.type==Type::CombatFx);
+        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:urx;
         if(!p.unreliable||phase!=Phase::Ready||!type_ok||!p.useq||newest==UINT64_MAX)
             return UnreliableStatus::Invalid;
         uint8_t expected[16];derive_unreliable_nonce(nonce,!host,expected);
         if(memcmp(p.nonce,expected,16))return UnreliableStatus::Invalid;
+        if(cosmetic_type(p.type))return cosmetics.take(p.useq)?UnreliableStatus::Accepted:UnreliableStatus::Stale;
+        if(p.type==Type::CombatFx)
+            return combat_fx.take(p.useq)?UnreliableStatus::Accepted:UnreliableStatus::Stale;
         if(p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents){
             auto& window=p.type==Type::LiveLight?light_fragments:p.type==Type::LiveEmitters?light_emitters:blood_events;
             return window.take(p.useq)?UnreliableStatus::Accepted:UnreliableStatus::Stale;
@@ -213,10 +277,10 @@ struct Session {
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
             }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby) :
+                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
                     p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
-                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::FloatText&&p.type!=Type::PainGlyph&&p.type!=Type::FireSmoke&&p.type!=Type::RoadScenery))return false;
+                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::RoadScenery&&p.type!=Type::NpcOpen&&p.type!=Type::NpcText&&p.type!=Type::NpcIcon&&p.type!=Type::NpcClose))return false;
             }
         }
         rx=p.seq;return true;

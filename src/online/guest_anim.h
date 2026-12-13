@@ -134,13 +134,195 @@ struct Countdown {
         if(at>=stop||std::abs(value(at)-v)>3){start=at;len=v;stop=1e18;}
     }
     int value(double t)const{
-        if(t<start||t>=stop)return 0;
+        if(!len||t<start||t>=stop||t-start>=len*TickMs)return 0;
         const int v=len-int((t-start)/TickMs);
         return v>0?v:0;
     }
     double ticks_since_start(double t)const{return t>=start&&start>-1e17?(t-start)/TickMs:-1.;}
 };
 
+
+// A reliable scene can span many packets. Timestamp the attack at the first packet,
+// before assembling the room. Motion sent just before it has a jitter-filtered time.
+// Limit its influence to one tick and never let it date a scene in the future.
+inline double attack_sample_ms(double arrival,double motion,bool delayed=true){
+    // A missed motion packet used to move the clock a whole tick later the
+    // instant its age crossed TickMs. Keep the one-tick cap, then taper
+    // back to arrival time as the motion stream goes stale.
+    const double age=arrival-motion;
+    if(!(motion>0. && age>=0. && age<2.*TickMs))return arrival;
+    // On a local connection the preceding tick can be a complete tick
+    // old without any transit jitter. Preserve the direct arrival sample.
+    if(!delayed&&age>TickMs)return arrival;
+    return arrival-std::min(age,2.*TickMs-age);
+}
+
+// Each predicted press owns one visual clock. Host feedback can lengthen
+// its contact pause but cannot replay its approach or restart a finished hit.
+struct LocalAction {
+    uint64_t start=0;
+    uint8_t press=0;
+    double shown=0.;
+    uint16_t direction=0;
+    void begin(uint8_t seq,uint64_t now,uint16_t aim=0){
+        press=seq;start=now;shown=0.;direction=aim<=3600?aim:0;
+    }
+    uint16_t pending_direction(uint64_t now,uint8_t active,uint8_t acknowledged)const{
+        return active==press&&windup(now,acknowledged)>0.f?direction:0;
+    }
+    bool press_cue(uint64_t now,uint8_t active,uint8_t ack,bool ranged)const{
+        return active&&active==press&&active!=ack&&now>=start&&
+               now-start<(ranged?42u:66u);
+    }
+    double elapsed(uint64_t now,int held){
+        const double ticks=now>=start?double(now-start)/TickMs:0.;
+        shown=std::max(shown,held_swing(ticks,held));
+        return shown;
+    }
+    // Brief local arm anticipation while the host evaluates the shot.
+    // Authoritative sprite, recoil and impact still come from the host.
+    float windup(uint64_t now,uint8_t acknowledged)const{
+        if(!press||press==acknowledged||now<start||now-start>=100)return 0.f;
+        return float(100-(now-start))*.025f;
+    }
+};
+
+struct ZombieAttack {
+    Countdown current,previous,before_cut;
+    double cut_at=-1e18;
+    double observed=-1e18;
+    int last=0;
+    uint16_t arm=0,previous_arm=0,serial=0;
+    bool continuous=false;
+    void host_sample(unsigned v,uint16_t angle,uint16_t seq,unsigned age,double at){
+        if(at<observed)return;
+        continuous=v&&seq&&serial==seq&&last>int(v)&&last-int(v)<=6&&at-observed<=100.&&
+            std::abs((at-observed)-(last-int(v))*TickMs)<=TickMs*1.5;
+        if(!v||!seq){observe(v,at,angle);serial=0;return;}
+        const double start=at-age*TickMs;
+        if(at-observed>250.){
+            // Never carry the arm of a previous visit through a cold gap.
+            previous.reset();previous_arm=0;cut_at=-1e18;
+            current={start,1e18,int(v+age)};
+        }else if(serial!=seq){
+            cut_at=-1e18;previous=current;previous_arm=arm;
+            previous.stop=std::min(previous.stop,start);
+            current={start,1e18,int(v+age)};
+        }else{
+            // Timestamp jitter is not a new swing. Re-anchoring the same
+            // serial used to discard the interrupted swing still on screen.
+            const double correction=start-current.start;
+            // Native contact can cut the countdown directly to 20, or
+            // shorten the remaining recovery again. Do not spend the
+            // rest of the attack smoothing out a deliberate phase change.
+            if(correction < -6*TickMs && last>int(v)+6){
+                before_cut=current;
+                const double rewind=last>26&&v<=20?(20-v)*TickMs:0.;
+                cut_at=std::max(observed,at-rewind);
+                current.start=start;
+            }else{
+                const double budget=std::fabs(correction)>2*TickMs?.75:.25;
+                current.start+=std::clamp(correction,-TickMs*budget,TickMs*budget);
+            }
+            current.len=int(v+age);
+        }
+        arm=angle;observed=at;last=int(v);serial=seq;
+    }
+    void observe(int v,double at,uint16_t angle=0){
+        if(at<observed)return;
+        if(at-observed>250.){current.reset();previous.reset();last=0;cut_at=-1e18;}
+        observed=at;
+        if(!v){
+            if(last)current.stop=std::min(current.stop,at);
+        }else{
+            // A new attack can replace the last one at 31 and starts at 60.
+            const int len=std::max(v,60);
+            const double start=at-(len-v)*TickMs;
+            if(!last||v>last||len!=current.len||std::fabs(start-current.start)>3*TickMs){
+                cut_at=-1e18;
+                // A second attack may arrive before the delayed body finishes the first.
+                previous=current;previous_arm=arm;
+                previous.stop=std::min(previous.stop,start);
+                current={start,1e18,len};
+            }else{
+                // A late scene must not restart the pose. Correct a late first
+                // observation gradually when subsequent packets arrive sooner.
+                current.start+=std::clamp((start-current.start)*.25,-TickMs*.5,TickMs*.5);
+            }
+        }
+        if(v)arm=angle;
+        last=v;
+    }
+    // A preview may reference a recent off-room pose, or a newer validated
+    // staging record. Never synthesize a start, a different serial or a hit.
+    int preview_value(unsigned raw,uint16_t seq,double now,unsigned delay)const{
+        if(!raw||!seq||seq!=serial||last!=int(raw)||now<observed||now-observed>100.)return int(raw);
+        const double at_ms=now-double(delay);
+        const int n=value(at_ms);
+        if(!n||&at(at_ms)==&previous||std::abs(n-int(raw))>3)return int(raw);
+        // A preview body still uses its packet pose. Let an arm follow the
+        // shared clock, but never run several frames away from those feet.
+        return std::clamp(n,int(raw)-1,int(raw)+1);
+    }
+    // A scene clock includes a hold for the completed tick. Its attack
+    // countdown can consequently trail the interpolated body. Recover only
+    // one tick, within this action and on the same side of a contact cut.
+    int body_value(double t,int displayed,unsigned raw,uint16_t seq,
+                   uint32_t scene_tick,uint32_t pose_tick)const{
+        if(displayed<=1||!raw||raw>60||!seq||seq!=serial||last!=int(raw)||
+           &at(t)!=&current||t<observed-100.||t>observed+100.)return displayed;
+        const auto dt=int32_t(pose_tick-scene_tick);
+        if(dt < -6||dt>6)return displayed;
+        const int expected=int(raw)-dt;
+        // One tick of quantization is normal when two poses straddle a draw.
+        // Only adjust clear misses. Keep the last tick before contact intact.
+        if(expected<1||expected>60||displayed-expected<2||displayed-expected>5||
+           (expected<=20&&displayed>20))return displayed;
+        return displayed-1;
+    }
+    // Use two consecutive reliable samples of this swing to distinguish
+    // normal progression from a contact cut. A delayed render can have
+    // skipped two host updates. Move only toward the sampled body tick.
+    int tracked_value(double t,int displayed,unsigned raw,uint16_t seq,
+                      uint32_t scene_tick,uint32_t pose_tick)const{
+        const int first=body_value(t,displayed,raw,seq,scene_tick,pose_tick);
+        if(first==displayed||!continuous||t<current.start||t<cut_at)return first;
+        const auto gap=int32_t(pose_tick-scene_tick);
+        const int expected=int(raw)-gap;
+        if(expected>0&&first-expected>=2&&first>2&&!(first>20&&expected<=20))
+            return first-1;
+        return first;
+    }
+    // The movement pair can identify the precise tick of a continuous
+    // swing even when a rounded receive-time clock is a tick off. Do not
+    // create attacks, cross a contact cut or extend recovery into idle.
+    int aligned_value(double t,int prior,unsigned raw,uint16_t seq,
+                      uint32_t scene_tick,uint32_t pose_tick)const{
+        if(!continuous||prior<=2||prior>=60||!raw||raw>60||!seq||seq!=serial||
+           last!=int(raw)||&at(t)!=&current||t<current.start||t<cut_at||
+           std::abs(t-observed)>80.)return prior;
+        const auto gap=int32_t(pose_tick-scene_tick);
+        if(gap < -3||gap>3)return prior;
+        const int target=int(raw)-gap;
+        if(target<=2||target>=60||(target>20)!=(prior>20)||
+           (target>20)!=(raw>20)||std::abs(target-prior)!=1)return prior;
+        return target;
+    }
+    uint16_t aim_at(double t)const{
+        const auto &pose=at(t);
+        return pose.running(t)?(&pose==&previous?previous_arm:arm):0;
+    }
+    const Countdown &at(double t)const{
+        const auto &pose=t<cut_at?before_cut:current;
+        return t<pose.start?previous:pose;
+    }
+    int value(double t)const{
+        const auto &c=at(t);
+        if(!c.running(t))return 0;
+        // Sample the closest pose without starting early or discarding the final tick.
+        return std::max(1,c.len-int((t-c.start)/TickMs+.5));
+    }
+};
 
 // The committed actor's displayed swing runs on the scene's own delayed clock.
 // A native pause sample turns its elapsed ticks into a 5-tick hold at contact.
