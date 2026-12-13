@@ -5,7 +5,17 @@ static void tick(){
     static const bool requested=enabled(getenv("DRTC_QA_ROAD_AUTOPICK"));
     if(!requested)return;
     static Route route;
+    // The opt-in campaign bench continues after returning to the road.
+    if(route.finished&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+       !mission::active&&road_state(state()))route={};
     const bool shared_host=hosting && lobby_id && party_active && in_shared_run;
+    if(shared_host&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+       !hold_since&&!run_ending&&eventvote::modal()&&eventvote::ballot.id&&
+       !eventvote::resolving&&eventvote::pending_choice<0&&eventvote::ballot.count==1&&
+       eventvote::num(0x13e8)>=eventvote::num(0x13ec)){
+        eventvote::ballot.pick(0,0);
+        return;
+    }
     if(!route.ready(shared_host,mission::active || state()==0x4d1400,eventvote::members()!=1,
                     hold_since || run_ending || town_session || authority_lost || console_captures() ||
                     eventvote::administrative || eventvote::local_menu))return;
@@ -21,6 +31,15 @@ static void tick(){
     auto &ballot=eventvote::ballot;
     if(eventvote::modal() && ballot.id && !eventvote::resolving && eventvote::pending_choice<0 &&
        (ballot.members&1) && eventvote::num(0x13e8)>=eventvote::num(0x13ec)){
+        // Vote like a player, not the instant the choices show: DRTC_QA_ROAD_PICK_MS after they show (default 4 s),
+        // or as soon as every guest has voted.
+        static uint32_t seen;static uint64_t shown;
+        const uint64_t now=GetTickCount64();
+        if(seen!=ballot.id){seen=ballot.id;shown=now;}
+        static const uint64_t wait=[]{const char *v=getenv("DRTC_QA_ROAD_PICK_MS");return v?strtoull(v,nullptr,10):4000ull;}();
+        bool guests_voted=true;
+        for(int i=1;i<4;i++)if((ballot.members&(1u<<i))&&ballot.picks[i]<0)guests_voted=false;
+        if(now-shown<wait&&!guests_voted)return;
         if(ballot.picks[0]<0)ballot.pick(0,0);
         if(ballot.picks[0]==0)route.picked=true;
         return;

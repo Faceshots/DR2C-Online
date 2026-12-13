@@ -1,9 +1,19 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "party.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
+// Once every voter has picked, a timed vote is decided SettleMs later, or at its deadline if that's sooner (the owner,
+// 2026-12-09: a 3 second countdown after everyone picks). Picks can still change until then. Every screen works out
+// the countdown from the same marks (all_picked), so it needs nothing new on the wire.
+constexpr unsigned SettleMs=3000;
 enum Mode:uint8_t {Timed,Host,First};
+inline bool all_picked(unsigned members,const int8_t picks[4]){
+    if(!members)return false;
+    for(int i=0;i<4;i++)if((members&(1u<<i))&&picks[i]<0)return false;
+    return true;
+}
 struct Ballot {
     uint32_t id=0;uint64_t deadline=0;uint8_t count=0,members=0,mode=Timed;
     int8_t picks[4]{-1,-1,-1,-1};int first=-1,first_seat=-1;
@@ -19,17 +29,10 @@ struct Ballot {
             for(int i=0;i<4;i++)if((members&(1<<i))&&picks[i]>=0)return picks[i];
             return -1;
         }
+        // Until the deadline (brought forward by settle() once everyone has picked), nothing is decided.
+        if(now<deadline)return -1;
         int tally[8]{};
-        for(int i=0;i<4;i++)if(members&(1<<i)){
-            if(picks[i]<0){if(now<deadline)return -1;}
-            else ++tally[picks[i]];
-        }
-        if(now<deadline){
-            int voters=0;
-            for(int i=0;i<4;i++)if(members&(1<<i))++voters;
-            for(int i=0;i<count;i++)if(tally[i]==voters)return i;
-            return -1;
-        }
+        for(int i=0;i<4;i++)if((members&(1<<i))&&picks[i]>=0)++tally[picks[i]];
         // Most votes wins. Any tie for the most votes is settled by a d20 roll-off
         // (Tie, then roll_off over tie_mask()); with no votes at all, the first choice.
         int best=0;
@@ -37,6 +40,11 @@ struct Ballot {
         if(!tally[best])return 0;
         for(int i=0;i<count;i++)if(i!=best&&tally[i]==tally[best])return Tie;
         return best;
+    }
+    // Every tick on the host, before result(): everyone has picked, so the vote ends SettleMs from the first tick that
+    // saw it (later ticks leave that deadline alone: now + SettleMs is past it).
+    void settle(uint64_t now){
+        if(mode==Timed&&all_picked(members,picks)&&now+SettleMs<deadline)deadline=now+SettleMs;
     }
     static constexpr int Tie=-2;
     // The choices tied for the most votes (bit per choice); only meaningful when result() is Tie.
@@ -84,11 +92,56 @@ static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
 struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];};
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
-struct Marks {uint32_t id;int8_t picks[4];};
+struct Marks {
+    uint32_t id;int8_t picks[4];
+    uint8_t voters=0;
+    uint16_t left_ms=0;
+};
 // Death Road Together roll, with elapsed time for an original-mod reconnect.
 constexpr unsigned RollDuration=2170;
 struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
+// Death Road Together (Protocol 35): the event's picture beside its text, as the host's game shows it. The game's
+// event scripts set it (cyoa-set-char-icon / cyoa-set-image-icon): a character (kind 1: its look; kind 2: a pet or
+// other drawn body, bank 1-2 and body), or an event card (kind 3: a sprite of the installed content, tinted).
+enum IconKind:uint8_t {NoIcon,CharacterIcon,PetIcon,CardIcon};
+struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;};
 #pragma pack(pop)
+inline bool valid_icon(const Icon &i,unsigned sprite_count){
+    if(!i.id||i.kind>CardIcon)return false;
+    if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);
+    if(i.kind==PetIcon)return i.upper>=1&&i.upper<=drnet::MaxPetBank&&!i.image;
+    if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;
+    return !i.upper&&!i.visual&&!i.image;
+}
+inline bool valid_marks(const Marks &m,const Open &o){
+    if(!o.id||o.id!=m.id||m.voters>15||m.left_ms>60000||
+       (o.mode!=Timed&&m.left_ms))return false;
+    for(int i=0;i<4;++i)if(m.picks[i]<-1||m.picks[i]>=int(o.count)||
+                           (!(m.voters&(1u<<i))&&m.picks[i]!=-1))return false;
+    return true;
+}
+inline Marks snapshot(const Ballot &b,uint64_t now){
+    Marks m{};m.id=b.id;m.voters=b.members;
+    if(b.mode==Timed&&b.deadline>now)
+        m.left_ms=uint16_t(b.deadline-now>60000?60000:b.deadline-now);
+    for(int i=0;i<4;++i)m.picks[i]=(m.voters&(1u<<i))?b.picks[i]:-1;
+    return m;
+}
+// Project the host budget onto the local monotonic clock. Repeated marks
+// may shorten a ballot but can never extend it or restart the countdown.
+struct Deadline {
+    uint32_t id=0;
+    uint64_t end=0;
+    void resume(uint64_t paused,uint64_t now){
+        if(id&&end>paused&&now>paused)end+=now-paused;
+    }
+    void sync(const Marks &m,uint64_t now,uint32_t rtt_ms){
+        const unsigned transit=rtt_ms>500?250:rtt_ms/2;
+        const uint64_t projected=now+(m.left_ms>transit?m.left_ms-transit:0);
+        if(id!=m.id||projected<end)end=projected;
+        id=m.id;
+    }
+};
 inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
     if(!r.id||r.id!=open.id||r.id!=marks.id||open.mode!=Timed||open.count>8||
        r.winner>=open.count||!r.rolls[r.winner]||r.elapsed_ms>RollDuration)return false;
@@ -107,9 +160,12 @@ inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
     }
     return true;
 }
+// Vote text: printable ASCII, newlines, and the game font's picture glyphs (bytes 128-255: portraits, items and
+// icons inside event text, Protocol 31); no other control bytes.
+inline bool text_byte(char c){const auto u=uint8_t(c);return u=='\n'||(u>=32&&u!=127);}
 template<unsigned N> inline bool plain(const char (&s)[N]){
     bool end=false;
-    for(auto c:s){if(!c){end=true;continue;}if(end||(c!='\n'&&(c<32||c>126)))return false;}
+    for(auto c:s){if(!c){end=true;continue;}if(end||!text_byte(c))return false;}
     return end;
 }
 }

@@ -1,10 +1,24 @@
+target/
+game_a/
+*.log
+runs/
+game_b/
 # Only contributor files and the installable overlay belong in Git.
 *
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/AGENTS.md
+!/CLAUDE.md
+!/.github/
+!/.github/**/
+!/.github/**/*.md
+!/.github/**/*.yml
 !/LICENSE
+!/LICENSE-DR2C-Online.md
 !/build.py
+!/install.ps1
+!/Install-Death-Road-Together.cmd
 !/src/
 !/src/startup_helpers.inc
 !/src/**/
@@ -13,7 +27,21 @@
 !/src/**/*.h
 !/tests/
 !/tests/protocol_test.cpp
+!/tests/replay_matrix.cpp
 !/tests/steam_lobby_loopback.h
+!/tests/two_copies.ps1
+!/tests/fake_steam/
+!/tests/fake_steam/*.cpp
+!/tests/fake_steam/*.py
+!/tests/fake_steam/build.sh
+!/tools/
+!/tools/*.sh
+!/tools/*.py
+!/NEXT.md
+!/docs/
+!/docs/**/
+!/docs/**/*.txt
+!/docs/**/*.png
 !/Online Mod/
 !/Online Mod/Cloud Profile.ps1
 !/Online Mod/Content Catalog.ps1
@@ -26,6 +54,7 @@
 !/Online Mod/Setup Online.cmd
 !/Online Mod/Setup Online.ps1
 !/Online Mod/Sync Online.ps1
+!/Online Mod/Update Online.ps1
 !/Online Mod/overlay-manifest.json
 !/Online Mod/overlay/
 !/Online Mod/overlay/steam-entry.exe
@@ -43,6 +72,3 @@
 !/Online Mod/tests/title.df
 !/Online Mod/tests/smoke.df
 !/tests/road_autopick.h
-!/release/
-!/release/DR2C-Online-0.6.0-preview.1.zip
-!/release/DR2C-Online-0.6.0-preview.1-road-bench.zip

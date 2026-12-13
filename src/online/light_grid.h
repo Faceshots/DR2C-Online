@@ -45,7 +45,8 @@ inline int light_size(bool inside,float daylight){
 // The integer clock is the time within the day. Colours are linear native renderer inputs.
 struct RoomTint {
     uint32_t epoch,second,size;
-    uint8_t room,reserved[3];
+    uint8_t room,reserved;
+    int16_t precipitation; // Protocol 53: native weather in thousandths, outdoors only.
     float gloom,tile_near[3],tile_far[3],actor_near[3],actor_far[3];
     float water[3]; // _map_draw's wet-tile colour (0x9d6288, set by the location's set-water-colour)
 };
@@ -76,7 +77,8 @@ inline uint32_t static_digest(uint32_t terrain,const std::vector<StaticCell>&cel
     return hash_bytes(seed,cells.data(),cells.size()*sizeof(StaticCell));
 }
 inline bool valid(const RoomTint& p){
-    if(!p.epoch||p.room>=200||p.reserved[0]||p.reserved[1]||p.reserved[2]||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
+    if(!p.epoch||p.room>=200||p.reserved||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
+    if(p.precipitation<-10000||p.precipitation>10000||(p.room&&p.precipitation))return false;
     for(const float* color:{p.tile_near,p.tile_far,p.actor_near,p.actor_far,p.water})
         for(int i=0;i<3;i++)if(!(color[i]>=0.f&&color[i]<=16.f))return false;
     return true;
@@ -126,6 +128,12 @@ inline bool valid(const Emitters& e){
     return true;
 }
 // Native edge precedence matters in the corners of a room. Direction numbers follow the room descriptor.
+// Four (destination, room) pairs in the native room descriptor.
+inline uint8_t exit_edges(const uint8_t *pairs){
+    uint8_t edges=0;
+    for(unsigned i=0;i<4;i++)if(pairs[2*i]&&!pairs[2*i+1])edges|=uint8_t(1u<<i);
+    return edges;
+}
 inline int exit_direction(unsigned edges,bool eligible,float x,float y,unsigned columns,unsigned rows){
     if(!eligible||edges>15||!columns||!rows||columns>512||rows>512)return -1;
     if((edges&1)&&y<24.f)return 0;

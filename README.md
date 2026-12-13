@@ -2,6 +2,20 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
+## 2.7.0 · Protocol 77
+
+Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.7.0. Each player needs their own Steam copy of the game.
+
+This version includes friend codes, NPC dialogue, improved guest movement and combat, room transitions, and a five-second countdown after reconnecting. Severe jitter can still cause visible corrections.
+
+The player ZIP is the same production build as [Death Road Together](https://github.com/SicksSens3/death-road-together/releases/tag/v2.7.0). Its in-game updater uses that shared release feed. For a source build run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH to regenerate the overlay and manifest. The checked-in preview binaries and ZIPs below are historical.
+
+See the [Death Road Together license](LICENSE-Death-Road-Together.md) for its code.
+Its artwork, audio and other non-code material remain all rights reserved.
+The [DR2C-Online license and required notice](LICENSE) remain in place.
+
+The instructions below describe the historical Protocol 29 preview.
+
 ## 0.6.0-preview.1 Â· Protocol 29
 
 This preview includes faster return trips through doors, improved guest terrain and lighting, and synchronized blood effects. Guest animation work and the full Protocol 29 test pass are still pending. The stable 0.5.0 build uses Protocol 28. All players in a session need the same version and installed content.
