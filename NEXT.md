@@ -1,5 +1,10 @@
 # Where we left off
 
+## P78 final death camera, local candidate
+
+- A2 guest camera missed 61 frames before the fade. Keep the last associated dead survivor visible for at most 64 simulation ticks after the team dies. Never refresh the deadline from a dead body. Reject a changed epoch, identity, generation, room outside the map range, or a living party.
+- Restores the bounded bridge from 15f9b3c with extra boundary checks. No packet changes. Run the two-copy A2 terminal check separately from steady motion.
+
 ## Host quit presentation
 
 The generic title popup was not discernible in the captured return transition. Show HOST ENDED SESSION in the existing title card and retain the local save details. The P2 screenshot at t32 showed the notice and t42 showed the normal header again. A2 on the preceding bench had zero exit votes, 10084 matched attack draws all exact and two uncovered active draws. Two short effect events need review. Preserve timing and coverage findings separately.

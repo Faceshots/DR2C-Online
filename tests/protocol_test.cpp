@@ -741,6 +741,24 @@ int main(int argc,char **argv){
     CHECK(strcmp(version_text,VersionText)==0);
     {
         CHECK(drlocal::spectator_header(false,false,false));
+        const drlocal::FinalCamera final_view{100,3,12};
+        CHECK(final_view.bridge(100,3,12,true,true));
+        CHECK(final_view.bridge(164,3,12,true,true));
+        CHECK(!final_view.bridge(165,3,12,true,true));
+        CHECK(!final_view.bridge(99,3,12,true,true));
+        CHECK(!final_view.bridge(150,3,12,true,false));
+        CHECK(!final_view.bridge(150,3,12,false,true));
+        CHECK(!final_view.bridge(150,4,12,true,true));
+        CHECK(!final_view.bridge(150,3,13,true,true));
+        const drlocal::FinalCamera wrapped{0xfffffff0u,9,4};
+        CHECK(wrapped.bridge(44,9,4,true,true));
+        CHECK(!wrapped.bridge(49,9,4,true,true));
+        const drlocal::FinalCamera empty_view{};
+        CHECK(!empty_view.bridge(0,0,0,true,true));
+        const drlocal::FinalCamera invalid_view{10,2,256};
+        CHECK(!invalid_view.bridge(12,2,256,true,true));
+        CHECK(!final_view.bridge(100,3,12,false,false));
+        CHECK(final_view.tick==100);
         CHECK(drlocal::spectator_row(2,2,true)==56&&drlocal::spectator_row(2,1,true)==56);
         CHECK(drlocal::spectator_row(2,2,false)==32&&drlocal::spectator_row(2,4,true)==64);
         CHECK(!drlocal::spectator_header(true,false,false));

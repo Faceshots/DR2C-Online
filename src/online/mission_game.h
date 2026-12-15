@@ -1829,9 +1829,22 @@ static void reconcile_team(bool entering){
 }
 // The body each guest's view last followed (view_hero): once the whole team is dead, the game's death fade
 // (0x9d62a4 counting down to the game-over screen) keeps its camera on the dead, and the view stays there too.
-static struct LastView {uint8_t *t;int id;uint32_t epoch;int watch;} last_view[4];
+static struct LastView {
+    uint8_t *t;int id;uint32_t epoch;int watch;
+    drlocal::FinalCamera camera;
+} last_view[4];
 static bool dead_view(const LastView &l){
-    return *(const int*)0x9d62a4>0&&l.t&&l.epoch==epoch&&int(field(l.t,0))==l.id&&l.t[2]==1&&l.t[4]<200;
+    if(!l.t||l.epoch!=epoch||l.id<=0||l.id>Capacity||int(field(l.t,0))!=l.id||
+       l.t[2]!=1||l.t[4]>=200||life[l.id]!=l.camera.generation)return false;
+    const int ch=*(int*)(l.t+0x148);
+    if(ch<=0||ch>255||ch!=l.camera.character)return false;
+    if(*(const int*)0x9d62a4>0)return true;
+    // Without a view the guest switches back to the road for one second
+    // and loses its entire motion history just before the fade.
+    const auto *character_data=FN(0x428ae0,uint8_t*,int)(ch);
+    return l.camera.bridge(*(const uint32_t*)0x7cba40,life[l.id],ch,
+        character_data&&*(const int*)(character_data+320)<=0,
+        !survivor[0]&&!survivor[1]&&!survivor[2]&&!survivor[3]);
 }
 static int dead_seat(const uint8_t *t){
     for(auto &l:last_view)if(l.t==t&&dead_view(l))return l.watch;
@@ -2779,7 +2792,12 @@ static int watched_survivor(int seat){
 // stays on the body it last followed, sent as that seat's player (dead_seat) so the guest's camera finds it.
 static uint8_t *view_hero(int seat,int &watch){
     watch=watched_survivor(seat);
-    if(watch<4){auto t=survivor[watch];last_view[seat]={t,int(field(t,0)),epoch,watch};return t;}
+    if(watch<4){
+        auto t=survivor[watch];const int id=field(t,0);
+        if(id>0&&id<=Capacity)
+            last_view[seat]={t,id,epoch,watch,{*(const uint32_t*)0x7cba40,life[id],*(int*)(t+0x148)}};
+        return t;
+    }
     auto &l=last_view[seat];
     if(dead_view(l)){watch=l.watch;return l.t;}
     return nullptr;
