@@ -68,6 +68,8 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
             env += [prefix+'TEST_PROP_PATH=1', prefix+'TEST_PROP_INPUT=1', prefix+'TEST_NPC_CLICK=0:leave:hold']
             if n == 1:
                 env.append(prefix+'TEST_OUTDOOR_RAIN=1')
+    if kind == 'crowd' and players == 2 and profile == 0 and seed == 77502:
+        env.append('2:DRTC_TEST_BASELINE_WALK=1')
     if kind == 'trip':
         # Use an indoor opening with a walkable entrance. Vehicle departures
         # have their own driver. Leave all subsequent road choices natural.
@@ -715,6 +717,21 @@ def car_road_proof(logs):
     return proof
 
 
+def leave_prompts(log):
+    # Native text refreshes can report the same modal several times.
+    events = re.findall(r'(?m)^([0-9]+) test: panel modal ([01]) title "LEAVING"', log)
+    count = elapsed = 0
+    opened = None
+    for stamp, shown in events:
+        if shown == '1' and opened is None:
+            opened = int(stamp)
+            count += 1
+        elif shown == '0' and opened is not None:
+            elapsed += max(0, int(stamp) - opened)
+            opened = None
+    return dict(count=count, completed_ms=elapsed, still_open=opened is not None)
+
+
 def inspect(folder, result):
     seats, issues = [], []
     if result.get('unverified_clocks'):
@@ -731,6 +748,10 @@ def inspect(folder, result):
         path = folder/f'online_p{n}.log'
         trace = folder/f'anim_log_p{n}.csv'
         log = path.read_text(errors='replace') if path.exists() else ''
+        if n == 1 and result.get('case') == 'A2':
+            result['leave_prompts'] = leave_prompts(log)
+            if result['leave_prompts']['count']:
+                issues.append('baseline_interrupted')
         if 'Online disabled: incomplete game scripts' in log:
             issues.append('incomplete_boot')
             result.setdefault('script_phases', {})[str(n)] = script_phase(log)

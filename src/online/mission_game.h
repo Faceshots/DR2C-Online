@@ -6785,6 +6785,18 @@ static void mission_tick(){
             uint64_t ms=strtoull(walk,nullptr,10);if(!ms)ms=1500;uint64_t t=GetTickCount64(),ph=(t/ms)%4;
             if(walk[0]!='s'){v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;} // "still": only the button taps
 #ifdef DRTC_ROAD_BENCH
+            // A2 starts just inside the south exit. Anchor movement to the
+            // mission, never to an arbitrary point on the machine clock.
+            if(getenv("DRTC_TEST_BASELINE_WALK")&&getenv("DRTC_FAKE_STEAM")){
+                static uint32_t visit;
+                static uint64_t entered;
+                if(!entered||visit!=v.epoch){visit=v.epoch;entered=t;}
+                const uint64_t age=t-entered;
+                const unsigned leg=age<600?0:unsigned(1+(age-600)/400%4);
+                v.x=leg==1?127:leg==3?-127:0;
+                v.y=leg==0||leg==2?-127:leg==4?127:0;
+                v.buttons=0;
+            }
             // Isolate presses from the normal walker which also switches equipment
             // and boards the car. Allow time for a full swing and round trip.
             if(getenv("DRTC_TEST_PRESS_ONLY")&&getenv("DRTC_FAKE_STEAM")){

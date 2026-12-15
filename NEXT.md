@@ -1,5 +1,9 @@
 # Where we left off
 
+## Pilot A2 validity
+
+The first 120-second trace included six full LEAVING votes totaling 90.093 seconds. Its timing cannot qualify movement. In fake Steam bench mode start the A2 walk away from the entrance and anchor the loop to mission entry. Flag any LEAVING interruption on that case. Do not count an incomplete trace or adjust production interpolation to hide a driver error.
+
 ## Host departure during LEAVING
 
 On explicit host closure during an active run the guest went straight to the title with only a generic log entry. Reuse the deferred title notice after leaving the session. Keep lost connections on the existing recovery path.

@@ -11,6 +11,23 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_baseline_avoids_exit_and_flags_repeated_votes(self):
+        flag = '2:DRTC_TEST_BASELINE_WALK=1'
+        for kind, players, profile, seed, expected in [
+                ('crowd', 2, 0, 77502, True), ('crowd', 4, 0, 77502, False),
+                ('doors', 2, 0, 77502, False), ('crowd', 2, 0, 1, False)]:
+            _, env = e.environment(kind, players, profile, False, 60, seed, 'unused')
+            self.assertEqual(flag in env.split(';'), expected)
+        log = ''.join(f'{stamp} test: panel modal {state} title "LEAVING"\n'
+                      for stamp, state in [(10, 1), (20, 1), (200, 0), (220, 0), (270, 1)])
+        self.assertEqual(e.leave_prompts(log), dict(count=2, completed_ms=190, still_open=True))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/'online_p1.log').write_text(log)
+            result = e.inspect(folder, dict(case='A2', scenario='crowd', exit=0, players=2, seconds=120))
+            self.assertIn('baseline_interrupted', result['issues'])
+
+
     def test_draw_review_keeps_missing_references_and_excludes_fallback(self):
         data = dict(pose_fit=dict(still=dict(lost=5, lost_exact_pose=3),
                                   moving=dict(lost=2, lost_mismatch=1, lost_unverified=1),
