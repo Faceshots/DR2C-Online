@@ -1,5 +1,11 @@
 # Where we left off
 
+## Split-room garage spare | local P78 review
+
+A guest on a different floor could have no native interaction cursor even beside the spare car. Keep existing selections and resident lookup first. On an unmounted guest Use with no carried object, check only nearby same-room scripted vehicles with the native activity and reach test. Never take the current mission vehicle through this path. No wire change.
+
+The diagnostic placed the stock spare on a second floor and kept the host alive. Verify normal spawned placement and the absent-guest path separately. Keep four-seat tests blocked pending loader diagnosis.
+
 ## Protocol 78 paced entry and converging diagonals
 
 A delayed C3 start had 30 commands outstanding on native input tick 12. Removing the replay limit at once displaced the target by 17 px. Keep pacing long queues for up to 36 input ticks, with the original 12-tick limit on short queues. This changes how quickly the guest catches up after a confirmed input lock. All commands still go to the host.

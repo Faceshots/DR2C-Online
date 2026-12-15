@@ -631,6 +631,24 @@ static uint8_t *dialogue_target(uint8_t *hero){
             target=npc;nearest=distance;
         }
     }
+    if(target||!active||!hosting||seat_of(hero)<1||field(hero,0x54)||field(hero,0x200))return target;
+    // The native lookup only checks a cached cursor. Off-camera guests
+    // can stand beside a spare car without ever receiving that cursor.
+    // Never replace a resident or a native selection. Require a live
+    // scripted vehicle and the game's own reach and motion checks.
+    nearest=40.f*40.f;
+    for(int id=1;id<=Capacity;++id){
+        auto car=thing(id);
+        if(field(car,0)!=id||car[2]!=3||car[3]!=3||car[4]!=hero[4]||
+           (mission_car_epoch==epoch&&mission_car==id)||field(car,0x54)||
+           !*(void**)(car+0x94)||!(*(float*)(car+0xcc)>0.f))continue;
+        const float dx=*(float*)(car+0x2c)-*(float*)(hero+0x2c);
+        const float dy=*(float*)(car+0x30)-*(float*)(hero+0x30);
+        const float distance=dx*dx+dy*dy;
+        if(distance<nearest&&FN(0x45b800,int,void*,void*,int,int)(hero,car,8,0)){
+            target=car;nearest=distance;
+        }
+    }
     return target;
 }
 static void read_human_input(uint8_t *t){
