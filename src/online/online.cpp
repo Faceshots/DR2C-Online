@@ -631,7 +631,12 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
                 if(hold_since&&info.m_eEndReason==1004&&std::none_of(seats+1,seats+4,[](const drnet::Seat &s){return s.id!=0;}))
                     session_abandoned=true;
                 push_roster();
-            }else if(party_active&&(host_missing||info.m_eEndReason!=1002)&&info.m_eEndReason!=1003&&info.m_eEndReason!=1004&&info.m_eEndReason!=1005)lose_host();
+            }else if(party_active&&info.m_eEndReason==1004){
+                // A deliberate close is final. Defer the visible notice until
+                // the guest is back at the title, outside the Steam callback.
+                leave();
+                show_invite_status("The host session ended.");
+            }else if(party_active&&(host_missing||info.m_eEndReason!=1002)&&info.m_eEndReason!=1003&&info.m_eEndReason!=1005)lose_host();
             else {bool via_code=invite_code::joining[0]!=0;leave();if(info.m_eEndReason==1003)set_status("The host removed you from the lobby.");else if(info.m_eEndReason==1005)set_status("Disconnected by host: packet rate limit exceeded.");else if(via_code&&info.m_eEndReason==1002)show_invite_status("That friend code is no longer valid. Ask your friend for a new code.");}}
         else sockets->CloseConnection(handle,1001,"Closed",false);
     }

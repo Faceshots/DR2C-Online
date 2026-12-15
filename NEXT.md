@@ -1,5 +1,9 @@
 # Where we left off
 
+## Host departure during LEAVING
+
+On explicit host closure during an active run the guest went straight to the title with only a generic log entry. Reuse the deferred title notice after leaving the session. Keep lost connections on the existing recovery path.
+
 ## Protocol 78 map edge with a passenger
 
 At the edge the original handler clears the vehicle and schedules its loss as soon as the second question opens. Defer both operations to confirmed co-op departure. Preserve the stock solo path. Two muted copies chose Leave and then Stay with P2 seated. The saved vehicle was present before, during and after the second vote. No new boarding, exit or road transition. The test stages the position and invokes the edge prompt, so walking to the trigger needs separate coverage.
