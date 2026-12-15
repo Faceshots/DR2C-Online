@@ -104,7 +104,12 @@ static void close_local_modal() {
     eventvote::restore_icon_slot();
 }
 static void clear_guest_ui() {
-    if (local_displayed) close_local_modal();
+    if (local_displayed) {
+        close_local_modal();
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+        npc_log("test: npc-safe guest-cleared session %u rev %u",local_open.session,local_open.rev);
+#endif
+    }
     local_open={};staging={};local_displayed=false;choice_sent=false;
 }
 static void reset() {
@@ -317,7 +322,13 @@ static bool interact_safe(int seat, uint8_t *npc, uint8_t *hero) {
 static void handle_leave(int seat) {
     if (!hosting || seat < 0 || seat >= 4) return;
     const uint8_t prev = table.seat_slot[seat];
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+    const uint32_t previous_session = prev < MaxSessions ? table.slots[prev].session : 0;
+#endif
     if (table.leave_seat(seat)) {
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+        npc_log("test: npc-safe left seat %d session %u",seat,previous_session);
+#endif
         if (seat == 0 && host_ui_open) { close_local_modal(); host_ui_open = false; }
         npc_log("test: npc-safe leave seat %d slot %u kept %d",
                 seat, prev, prev < MaxSessions && table.slots[prev].active ? 1 : 0);
@@ -478,6 +489,18 @@ static void tick() {
             static uint32_t left_session = 0;
             static uint64_t rev2_at = 0;
             if (local_open.rev == 1 && clicked_session != local_open.session) {
+#ifdef DRTC_ROAD_BENCH
+                // Give the host two snapshots while both menus are visible.
+                if (getenv("DRTC_FAKE_STEAM") && strstr(tc, ":hold")) {
+                    static uint32_t held_session = 0;
+                    static uint64_t held_since = 0;
+                    if (held_session != local_open.session) {
+                        held_session = local_open.session;
+                        held_since = GetTickCount64();
+                    }
+                    if (GetTickCount64()-held_since < 3000) return;
+                }
+#endif
                 clicked_session = local_open.session;
                 rev2_at = 0;
                 const int c = std::clamp(atoi(tc), 0, int(local_open.count) - 1);
@@ -614,6 +637,10 @@ static bool bench_cmd(const char *cmd) {
                  host_viewing() ? 1 : 0, vote_showing() ? 1 : 0, state(), *(const uint32_t*)0x7cba40,
                  mission::frame, p2x, p2y, p1_rev, p2_rev, p1_title);
         log_line(buf);
+        npc_log("test: npc-sample host=%u guest=%u visible=%d safe=%d vote=%d tick=%u",
+                p1_rev ? table.slots[p1s].session : 0, p2_rev ? table.slots[p2s].session : 0,
+                int(host_viewing() && eventvote::modal()),int(is_safe_area()),int(vote_showing()),
+                *(const uint32_t*)0x7cba40);
         return true;
     }
     if (!strncmp(cmd, "!npc-talk", 9)) {
@@ -630,7 +657,10 @@ static bool bench_cmd(const char *cmd) {
             if (!*(void**)(t + 0x94) && !has_session(mission::epoch, uint16_t(id), gen)) continue;
             if (seen++ == pick_idx) { found = t; break; }
         }
-        if (!found) { log_line("test: npc-talk no eligible npc found"); return true; }
+        if (!found) {
+            npc_log("test: npc-talk no eligible npc found seat=%d index=%d",seat,pick_idx);
+            return true;
+        }
         // Place hero right next to the NPC so both visual screenshots and native proximity match.
         hero[4] = found[4];
         *(float*)(hero + 0x10) = *(float*)(found + 0x10) - 18.f;

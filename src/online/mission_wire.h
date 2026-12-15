@@ -286,8 +286,33 @@ constexpr int CarWords=4;
 // Native ignition switches to 3 while trying to start. Its menu stays
 // on START THE CAR until a successful attempt changes the state to 1.
 inline uint8_t vehicle_menu_pose(int state,bool ready){
-    return uint8_t(InVehicle|(ready?CarReady:0)|(state==-2?CarArriving:0)|
+    // State 2 is committed driveout, including the first slow frames.
+    return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
+}
+// A Stay ballot belongs to the whole car. Ignore sustained drive commands
+// until the host observes a short quiet interval in active play. Never
+// count a paused frame, a duplicate tick or time spent on another map.
+struct DepartureHold {
+    uint32_t visit=0,last=0;
+    unsigned quiet=0;
+    bool blocked=false;
+    void stay(uint32_t epoch,uint32_t tick){visit=epoch;last=tick;quiet=0;blocked=true;}
+    void advance(uint32_t epoch,uint32_t tick){
+        if(!blocked)return;
+        if(epoch!=visit){blocked=false;return;}
+        if(tick!=last){
+            last=tick;
+            if(++quiet>=8)blocked=false;
+        }
+    }
+    bool suppress(uint32_t epoch,uint32_t tick){
+        if(!blocked||epoch!=visit)return false;
+        last=tick;quiet=0;return true;
+    }
+};
+inline bool driver_can_depart(bool host_alive,bool host_aboard){
+    return !host_alive||host_aboard;
 }
 inline bool car_choice_allowed(uint8_t pose,int word){
     if(!(pose&InVehicle)||!(pose&CarReady)||word<0||word>=CarWords)return false;
@@ -627,6 +652,20 @@ inline bool streamed_change(Actor old,const Actor &a){
     if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
     return !memcmp(&old,&a,sizeof(a));
 }
+// ActorMotion updates the renderer, but own movement collides with the
+// committed scene. Refresh a nearby pushed prop before its old box can
+// straddle the player. Compare against the last reliable box so small
+// movements accumulate. Include props moving both into and out of reach.
+inline bool refresh_blocker(const Actor &old,const Actor &a,uint8_t room,float x,float y){
+    if(!prop_blocks(a)||a.room!=room)return false;
+    const int dx=int(a.x)-old.x,dy=int(a.y)-old.y;
+    if(std::abs(dx)<=2&&std::abs(dy)<=2&&dx*dx+dy*dy<=4)return false;
+    const auto near_player=[&](const Actor &v){
+        const float cx=(v.x+int8_t(v.upper))*.25f;
+        return std::abs(cx-x)<=v.seat*.5f+32.f&&std::abs(v.y*.25f-y)<=v.aim_angle*.1f+32.f;
+    };
+    return near_player(old)||near_player(a);
+}
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;
@@ -914,6 +953,19 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     }
     return true;
 }
+// A ballot suspends the normal motion stream. Return a newly declined
+// attack on the last complete pose for this recipient. Never synthesize
+// an input acknowledgement or a motion tick from a partial scene anchor.
+inline bool ballot_decline(PlayerMotion &pose,unsigned seat,uint32_t epoch,uint8_t room,
+                           uint8_t press,uint64_t sent_us,uint64_t reply_us,uint64_t now_us){
+    if(!seat||seat>=4||!press||!sent_us||now_us<sent_us||now_us-sent_us>1000000||
+       (reply_us&&(now_us<reply_us||now_us-reply_us<50000))||
+       pose.epoch!=epoch||pose.room!=room||!(pose.own.flags&OwnPresent)||
+       !valid_motion_wire(pose)||!own_motion_matches(pose,seat)||pose.attack_ack[seat]==press)return false;
+    pose.attack_ack[seat]=press;
+    pose.attack_state[seat]&=uint8_t(~4u);
+    return true;
+}
 inline bool motion_applicable(const PlayerMotion &m,const Receiver &r){
     const auto &s=r.shown;
     if(!s.header.number||m.epoch!=s.header.epoch||m.room!=s.header.room||m.frame<s.header.number)return false;
@@ -972,6 +1024,29 @@ struct InputCounters {
         wheel_out=std::clamp(wd,-MaxWheelPerPacket,MaxWheelPerPacket);
         wheel=uint16_t(v.wheel_total);
         return true;
+    }
+};
+// A held input can begin its native animation a few ticks after the edge.
+// Only defer the answer. Never synthesize an input or extend a released tap.
+struct AttackEvaluation {
+    uint32_t epoch=0,life=0,world=0,step=0;
+    uint16_t actor=0,weapon=0;
+    uint8_t room=0;
+    uint64_t since=0;
+    enum Result { Reject, Await, Accept };
+    Result check(uint32_t tick,uint32_t input_tick,uint64_t now,unsigned cooldown,
+                 int previous,int current,bool same_actor,bool held,bool blocked)const{
+        if(!same_actor||blocked)return Reject;
+        const unsigned age=tick-world,steps=input_tick-step;
+        const bool started=current>=13&&current>previous;
+        // Keep immediate native decisions, including a final use that
+        // changes the equipped item. Never accept a continuing old swing.
+        if(now<since||now-since>150)return Reject;
+        if(!steps&&age<=1&&started)return Accept;
+        if(previous||cooldown==0||cooldown>6||!held||age>cooldown+1||
+           steps>cooldown+1)return Reject;
+        if(started)return Accept;
+        return age<cooldown+1&&steps<cooldown+1?Await:Reject;
     }
 };
 // Applies a guest's state to the host's native input, one tick at a time. Each counted press becomes
@@ -1040,6 +1115,15 @@ struct HostInputLatch {
         if(queued[PressAttack]){id=attack_seq_tail;queued[PressAttack]=0;}
         pending_attack_seq=0;
         return id;
+    }
+    // The vote opened after admission, before a native input read. Only
+    // cancel unpolled edges. A polled press still owns its evaluation.
+    uint8_t cancel_ballot_queue(Input &current){
+        if(!queued[PressAttack])return 0;
+        queued[PressAttack]=0;
+        input.buttons&=uint8_t(~1u);
+        current.buttons&=uint8_t(~1u);
+        return attack_seq_tail;
     }
     bool consume_tab(){
         if(!queued[PressTab])return false;

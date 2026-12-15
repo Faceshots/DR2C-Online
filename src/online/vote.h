@@ -106,6 +106,21 @@ struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
 enum IconKind:uint8_t {NoIcon,CharacterIcon,PetIcon,CardIcon};
 struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;};
 #pragma pack(pop)
+// Disposable display cache only. A restored ballot still has to pass every
+// wire check. The host sends the remaining seconds, which may have decreased.
+struct HeldPanel {
+    Open prior{};
+    Icon image{};
+    char text[5200]{},choices[8][80]{};
+    bool matches(const Open &o,const Icon &i,const char *body,const char (&labels)[8][80])const{
+        if(!prior.id||prior.id!=o.id||o.mode!=Timed||prior.mode!=o.mode||
+           !o.count||o.count>8||prior.count!=o.count||prior.members!=o.members||
+           prior.lines!=o.lines||strcmp(prior.title,o.title)||strcmp(text,body)||
+           i.id!=o.id||memcmp(&image,&i,sizeof(i)))return false;
+        for(unsigned j=0;j<o.count;j++)if(strcmp(choices[j],labels[j]))return false;
+        return true;
+    }
+};
 inline bool valid_icon(const Icon &i,unsigned sprite_count){
     if(!i.id||i.kind>CardIcon)return false;
     if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);

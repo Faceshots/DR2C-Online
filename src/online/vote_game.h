@@ -212,6 +212,7 @@ static void publish_marks(uint64_t at){
 }
 static char body[5200],labels[8][80];
 static unsigned receivedParts;
+static HeldPanel held_panel;
 static bool displayed,resolving,local_menu,administrative;
 // Protocol 40: after a vote closes, the host's game keeps its panel up until it opens the next page (the same panel,
 // _cyoa_start over its resume state) or closes it: back to the road, or the loadout screen and a fade into a location.
@@ -309,6 +310,7 @@ static void restore_icon_slot(){
     memcpy(FN(0x428ae0,uint8_t*,int)(IconSlot),icon_slot_saved,sizeof(icon_slot_saved));icon_slot_held=false;
 }
 static void clear_prompt(bool linger=false){
+    held_panel.prior.id=0;
     sound_impacts(true);
     linger=linger&&displayed&&modal();
     if((displayed||lingering)&&modal()&&!linger)FN(0x4749f0,void,void)();
@@ -347,7 +349,7 @@ static void vote_footer(char (&out)[48],const Open &o,const char *first,const ch
         if(!drlocal::departure_title(o.title)&&!run_ending)snprintf(out,sizeof(out),"\n\nSPECTATING");
     }
     else if(o.mode==First&&(o.count==1||hint_navigation(o.count,first,second)))return;
-    else if(o.mode==Timed)snprintf(out,sizeof(out),"\n\nVote within %u seconds.",o.seconds);
+    else if(o.mode==Timed)snprintf(out,sizeof(out),"\n\nVoting lasts up to %u seconds.",o.seconds);
     else snprintf(out,sizeof(out),"\n\n%s",o.mode==Host?"The host chooses.":"First choice wins.");
 }
 // The host's own panel is the game's: its footer goes on the end of the native text (0x433d30 appends to it), and
@@ -471,10 +473,22 @@ static void open_host(){
 static void end_linger(){
     if(!lingering)return;
     if(modal())FN(0x4749f0,void,void)();
-    lingering=false;restore_icon_slot();
+    held_panel.prior.id=0;lingering=false;restore_icon_slot();
 }
 static bool panel_up(){return displayed||lingering;}
 static void display(){
+    // Keep the native reveal position and buttons only for the very same
+    // visible ballot. Marks and deadlines are restored independently.
+    const bool reuse=hold_since&&!verify_returning_run&&lingering&&modal()&&
+        held_panel.matches(prompt,icon,body,labels);
+    held_panel.prior.id=0;
+    if(reuse){
+        lingering=false;displayed=true;
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())log_line("test: retained ballot on reconnect");
+#endif
+        return;
+    }
     lingering=false; // the next page takes over a lingering panel, as the host's game does
     load_paint();
     if(!strcmp(settings_page(),"ROAD ROSTER"))FN(0x4749f0,void,void)();
@@ -532,13 +546,22 @@ static void refresh_road_roster(bool close){
         if(close)dismiss_local_panel();else eval_local("dr-road-page");
     }
 }
-static void vote_reset(){
+static void vote_reset(bool returning){
     using namespace eventvote;
     const char *page=settings_page();
     if(!strcmp(page,"ROAD ROSTER")||!strcmp(page,"FEATURE SETTINGS")||!strcmp(page,"MULTIPLAYER SETTINGS")||!strcmp(page,"DEATH ROAD CHEATS")||!strcmp(page,"ROAD CHOICES"))
         FN(0x4749f0,void,void)();
     remote_rules={};sample_after=0;
-    ballot={};clear_prompt();pending_choice=-1;resolving=local_menu=administrative=false;last_remote=0;
+    const bool keep=returning&&hold_since&&!hosting&&displayed&&modal()&&
+        prompt.id&&prompt.mode==Timed&&icon.id==prompt.id&&!dice::roll.id;
+    const Open previous=prompt;
+    if(keep){
+        held_panel.image=icon;
+        memcpy(held_panel.text,body,sizeof(body));
+        memcpy(held_panel.choices,labels,sizeof(labels));
+    }
+    ballot={};clear_prompt(keep);pending_choice=-1;resolving=local_menu=administrative=false;last_remote=0;
+    if(keep)held_panel.prior=previous;
 }
 static int vote_setting(int op,int arg){
     using namespace eventvote;
@@ -643,14 +666,21 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 // the button was disabled (as the game's input would find it).
 static void test_vote_clicks(){
     using namespace eventvote;
-    static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    static const char *base_spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    const char *spec=base_spec;
+    bool summary=false;
 #ifdef DRTC_ROAD_BENCH
+    // A normal location requires the host to click the one-choice summary
+    // before any road HUD can be observed. Do not auto-answer other dialogs.
+    summary=hosting&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SUMMARY_OK")&&
+        modal()&&ballot.count==1&&!strcmp((const char*)data(),"MISSION SUMMARY");
+    if(summary)spec="1250:0";
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
        !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
 #endif
     if(!spec||!modal())return;
     const uint32_t id=hosting?ballot.id:prompt.id;
-    if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
+    if(!id||(!summary&&(hosting?ballot.mode:prompt.mode)!=Timed)||(!hosting&&!displayed))return;
     static uint32_t seen;static uint64_t since;static unsigned done;
     const uint64_t now=GetTickCount64();
     if(seen!=id){seen=id;since=0;done=0;}
@@ -700,6 +730,21 @@ static void log_panel(){
 }
 static void vote_tick(){
     using namespace eventvote;
+#ifdef DRTC_ROAD_BENCH
+    // Catch P2's next admitted press between receipt and the native read.
+    // Use a real second ballot, leaving the queue and packet clocks alone.
+    if(hosting&&mission::active&&party_active&&!run_ending&&mission::installed&&
+       getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_BALLOT_QUEUE")){
+        static uint32_t first_epoch,second_epoch;
+        if(ballot.id&&mission::epoch&&peers[0].input_ticks>=430)first_epoch=mission::epoch;
+        auto hero=mission::survivor[1];
+        if(first_epoch==mission::epoch&&second_epoch!=first_epoch&&!ballot.id&&!modal()&&
+           hero&&peers[0].latch.queued[drmission::PressAttack]&&mission::panel::in_mission()){
+            second_epoch=first_epoch;
+            mission::as_player(hero,"mission{ cyoa-leave-location }");
+        }
+    }
+#endif
     log_panel();
     if(getenv("DRTC_TEST_VOTE_CLICKS")&&hosting&&ballot.id){ // tests only: the host's tally as it changes
         static Marks logged{};
