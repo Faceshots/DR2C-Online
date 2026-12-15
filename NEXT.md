@@ -1,5 +1,19 @@
 # Where we left off
 
+## Protocol 78 follow-up | split exits and the next stop
+
+Local work on moki/p78-exit-coverage follows the two qualification pushes. The player build and protocol are unchanged. Keep distribution on hold.
+
+Three muted two-seat games at 50 ms simulated RTT without loss or jitter covered an indoor exit, the sewer ladder and walking out of the garage. Both seats chose departure then Just GO! with P2 in a second room. The guest warning named P2 on screen. Both summaries listed P2. All shared post-summary road labels matched (8 indoor, 6 sewer, 7 garage). On the next mission only P1 deployed, P2 spectated, seven supply counters agreed and P2's three former equipment slots were empty on both copies. The initial baseline reached a location panel without deploying. Keep it separate.
+
+These are partial S001c/d/e controls. DRTC_TEST_INDOOR_SPLIT takes 1, sewer or garage. In the fake Steam road bench, open the matching map and doors and let the guest walker cross. The host calls the native choice after 120 ms apart. DRTC_TEST_EXIT_CHOICES selects the relevant timed answers, DRTC_TEST_NEXT_STOP rearms the road driver and DRTC_TEST_STOP_TRACE records inventory and view changes. Keep the summary and guest vote drivers enabled. The standard trip check now recognizes The Way Out as well as LEAVING and requires a later MISSION SUMMARY on each seat. No physical host approach or trunk accounting was tested.
+
+Keep the sewer and garage position-based attack flags for review. All 16 and 29 lost matches respectively agreed with the sampled host tick. No gameplay adjustment follows from these traces.
+
+The isolated launcher stops on any native ERROR or RISKY CODE. The collector classifies up to 32 frames of the first failure without exporting raw stack text. An archived workbench failure on line 270 was in a file load. A deliberately broken control showed a nested local read. The older missing-word failures remain unexplained. Preserve failed profiles and keep four-seat runs on hold.
+
+Next verify physical approaches, account for the departed inventory across the trunk and roster, and isolate the first rejected input near the reconnect vote lock. The owner waived the two-PC session. Steam relay and real audio remain untested.
+
 ## Protocol 78 review | reconnect during a vote and split-room departure
 
 The guest keeps the native timed ballot during a reconnect only when the restored run, ballot, participation, icon, question and choices still match. All incoming parts are still validated. Fresh marks and the host deadline decide the result. A new or changed ballot takes the normal display path. The pause notice has space above the question.
@@ -8,7 +22,7 @@ In two muted local games at 300 ms simulated RTT with 5% loss and 30 ms jitter e
 
 The opt-in DRTC_TEST_INDOOR_SPLIT bench waits for two distinct living actors in rooms 1 and 2 or deeper for at least 120 ms, then opens the normal indoor exit choice. It runs only in the instrumented host with fake Steam. The game computes absentees. The missing guest was named on both screens and listed in the summary. This exercises the choice handler without a physical host approach to the exit.
 
-Keep the four-seat hold until the historical startup failure is explained. Check subsequent spectator ownership, inventory and raw supplies on a later mission. No public release or real Steam testing in this review.
+Keep the four-seat hold until the historical startup failure is explained. The follow-up above covers spectator ownership, equipped slots and raw supplies on the next mission. No public release or real Steam testing in this review.
 
 ## Split-room garage spare | local P78 review
 
