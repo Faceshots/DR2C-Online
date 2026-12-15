@@ -755,6 +755,9 @@ static void guest_rain(int bush_y){
 // screen is black behind its panel.
 #include "title_run.h"
 static void __cdecl title_scenery(){
+    // A safe trader opens a native event panel over the guest's mission.
+    // The title road is still resident, but is not this panel's backdrop.
+    if(npcdlg::guest_viewing()&&eventvote::modal())return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
         FN(0x4512c0,void,void)();

@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 6 of 6, trader panel
+
+Keep title scenery behind the title screen when a guest opens a trader panel. Check concurrent conversations and guest-only trade views in disposable play.
+
 ## Protocol 78 review 5 of 6, furniture
 
 Refresh nearby moving obstacles in the guest collision view. Track the carrier and flight on the host timeline and distinguish a throw from an attack cue. Verify with a real in-game pickup, release and impact in separate rooms.
