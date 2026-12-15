@@ -125,6 +125,7 @@ static bool access_valid;
 static uint64_t approved_host, accepted_lobby, owner_from_invite;
 static void pump_invite();
 static bool invite_notice;
+static uint64_t session_end_notice_until;
 static void show_invite_status(const char *);
 static bool preview_busy();
 static int selected_seat;
@@ -632,10 +633,11 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
                     session_abandoned=true;
                 push_roster();
             }else if(party_active&&info.m_eEndReason==1004){
-                // A deliberate close is final. Defer the visible notice until
-                // the guest is back at the title, outside the Steam callback.
+                // Keep the notice on the title card through the transition.
+                // Avoid a native popup during callback dispatch or vote teardown.
                 leave();
-                show_invite_status("The host session ended.");
+                set_status("The host session ended.");
+                if(game_mode)session_end_notice_until=GetTickCount64()+6500;
             }else if(party_active&&(host_missing||info.m_eEndReason!=1002)&&info.m_eEndReason!=1003&&info.m_eEndReason!=1005)lose_host();
             else {bool via_code=invite_code::joining[0]!=0;leave();if(info.m_eEndReason==1003)set_status("The host removed you from the lobby.");else if(info.m_eEndReason==1005)set_status("Disconnected by host: packet rate limit exceeded.");else if(via_code&&info.m_eEndReason==1002)show_invite_status("That friend code is no longer valid. Ask your friend for a new code.");}}
         else sockets->CloseConnection(handle,1001,"Closed",false);

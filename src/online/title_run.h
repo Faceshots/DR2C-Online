@@ -204,7 +204,10 @@ static void draw(){
     frame(cx,top+panel_h*.5f,panel_w,panel_h);
     FN(0x47c7d0,void,void)();
 
-    text("CURRENT RUN",cx,top+11.f*unit,unit*1.32f,1,.92f,.96f,1.f);
+    if(lobby_id)session_end_notice_until=0;
+    const bool session_ended=now<session_end_notice_until;
+    text(session_ended?"HOST ENDED SESSION":"CURRENT RUN",cx,top+11.f*unit,
+         unit*(session_ended?1.12f:1.32f),1,.92f,.96f,1.f);
     if(!checkpoint.count)text("NO SAVED RUN",cx,top+panel_h*.72f,unit*1.5f,1);
     else{
         char label[64];

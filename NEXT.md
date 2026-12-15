@@ -1,5 +1,9 @@
 # Where we left off
 
+## Host quit presentation
+
+The generic title popup was not discernible in the captured return transition. Show HOST ENDED SESSION in the existing title card and retain the local save details. The P2 screenshot at t32 showed the notice and t42 showed the normal header again. A2 on the preceding bench had zero exit votes, 10084 matched attack draws all exact and two uncovered active draws. Two short effect events need review. Preserve timing and coverage findings separately.
+
 ## Pilot A2 validity
 
 The first 120-second trace included six full LEAVING votes totaling 90.093 seconds. Its timing cannot qualify movement. In fake Steam bench mode start the A2 walk away from the entrance and anchor the loop to mission entry. Flag any LEAVING interruption on that case. Do not count an incomplete trace or adjust production interpolation to hide a driver error.
