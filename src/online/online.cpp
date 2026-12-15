@@ -86,6 +86,7 @@ struct Peer {
     uint64_t input_sent_us{};                  // guest: last MissionInput send
     uint8_t eval_attack_seq{},last_attack_ack{},pending_attack_ticks{};
     bool last_attack_accepted{};
+    drmission::AttackEvaluation evaluation{};
     uint16_t eval_prev_258{};
     int eval_prev_22c{};
     uint32_t soft_dropped_inputs{};

@@ -49,6 +49,32 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
+        using A=AttackEvaluation;
+        A window{1,1,662,410,3,34,1,1000};
+        auto decision=[&](unsigned elapsed,int cooldown,int swing,bool held=true,bool owner=true,bool blocked=false){
+            return window.check(662+elapsed,410+elapsed,1000+elapsed*16,cooldown,0,swing,owner,held,blocked);
+        };
+        // A real P2 trace had two ticks left at the edge, then started on tick 664.
+        CHECK(decision(0,2,0)==A::Await);
+        CHECK(decision(1,2,0)==A::Await);
+        CHECK(decision(2,2,14)==A::Accept);
+        CHECK(decision(2,2,14,false)==A::Reject);
+        CHECK(decision(2,2,14,true,false)==A::Reject);
+        CHECK(decision(2,2,14,true,true,true)==A::Reject);
+        CHECK(decision(3,2,0)==A::Reject);
+        CHECK(decision(4,2,14)==A::Reject);
+        CHECK(decision(0,0,14,false)==A::Accept);
+        CHECK(decision(0,0,0)==A::Reject);
+        CHECK(decision(0,47,0)==A::Reject);
+        CHECK(decision(0,1,0,false)==A::Reject);
+        CHECK(decision(0,6,0)==A::Await);
+        CHECK(decision(0,7,0)==A::Reject);
+        CHECK(window.check(662,410,1000,0,14,14,true,true,false)==A::Reject);
+        CHECK(window.check(664,412,1151,2,0,14,true,true,false)==A::Reject);
+        CHECK(window.check(664,412,999,2,0,14,true,true,false)==A::Reject);
+        CHECK(window.check(662,415,1016,2,0,14,true,true,false)==A::Reject);
+        window.world=window.step=0xffffffffu;
+        CHECK(window.check(1,1,1032,2,0,14,true,true,false)==A::Accept);
         CHECK(cue_ready(true,true,0,0,false));
         CHECK(!cue_ready(true,true,0,1,false)&&!cue_ready(true,true,0,55,false));
         CHECK(!cue_ready(true,true,4,0,false)&&!cue_ready(true,false,0,0,false)&&!cue_ready(false,true,0,0,false));

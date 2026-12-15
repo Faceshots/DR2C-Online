@@ -1,5 +1,11 @@
 # Where we left off
 
+## Protocol 78 held presses, local review only
+
+B3 reproduced an early rejection while the guest held an attack with two cooldown ticks left. The native action began two ticks later. Wait only for a continuous press on the same survivor and item, with six or fewer ticks remaining. Do not generate input. Reject an expired or superseded press. Wire format unchanged.
+
+The muted two-seat 50 ms control linked 19 positive HP reductions to unique starts with no duplicate loss. The longer separate game captured six delayed starts including a two-tick wait with damage. Keep replacement during an active press and the initial pre-control edge separate. Only the test build emits native action links and supports a stable setup loadout. Do not credit these controls as full qualification. Keep four-seat admission blocked by the historical script lookup investigation.
+
 ## P78 readiness and recovery grading
 
 - Report every stock window and identify transition predictions separately. The original check ignored natural exhaustion after a refill. The three B4 traces had 87 empty presses and no local shot predictions.

@@ -1026,6 +1026,29 @@ struct InputCounters {
         return true;
     }
 };
+// A held input can begin its native animation a few ticks after the edge.
+// Only defer the answer. Never synthesize an input or extend a released tap.
+struct AttackEvaluation {
+    uint32_t epoch=0,life=0,world=0,step=0;
+    uint16_t actor=0,weapon=0;
+    uint8_t room=0;
+    uint64_t since=0;
+    enum Result { Reject, Await, Accept };
+    Result check(uint32_t tick,uint32_t input_tick,uint64_t now,unsigned cooldown,
+                 int previous,int current,bool same_actor,bool held,bool blocked)const{
+        if(!same_actor||blocked)return Reject;
+        const unsigned age=tick-world,steps=input_tick-step;
+        const bool started=current>=13&&current>previous;
+        // Keep immediate native decisions, including a final use that
+        // changes the equipped item. Never accept a continuing old swing.
+        if(now<since||now-since>150)return Reject;
+        if(!steps&&age<=1&&started)return Accept;
+        if(previous||cooldown==0||cooldown>6||!held||age>cooldown+1||
+           steps>cooldown+1)return Reject;
+        if(started)return Accept;
+        return age<cooldown+1&&steps<cooldown+1?Await:Reject;
+    }
+};
 // Applies a guest's state to the host's native input, one tick at a time. Each counted press becomes
 // exactly one native rising edge: queued presses are released one per tick, with a released tick
 // between two presses of the same button, so taps are never merged or repeated.

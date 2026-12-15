@@ -576,6 +576,11 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_BALLOT_PRESS")&&cursor==drops)
         due=peers[0].input_ticks>=430;
+    // B3 setup is external to the game. Do not replace the survivor's
+    // equipment while native input is applying or a swing is in flight.
+    if(due&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STABLE_LOADOUT")&&
+       ((peers[0].latch.active_buttons&1u)||peers[0].eval_attack_seq||*(int*)(t+0x22c)>0))
+        due=false;
 #endif
     if(drops&&cursor&&*cursor&&due&&!field(t,0x54)){
         const char *end=strchr(cursor,'|');size_t n=end?size_t(end-cursor):strlen(cursor);
@@ -647,8 +652,16 @@ static void read_human_input(uint8_t *t){
         if(uint8_t aseq=p.latch.consume_attack_seq()){
             if(v.buttons&1){
                 p.eval_attack_seq=aseq;p.eval_prev_258=field(t,0x258);p.eval_prev_22c=*(int*)(t+0x22c);
+                const unsigned actor=field(t,0);
+                p.evaluation={epoch,actor<=Capacity?life[actor]:0,*(const uint32_t*)0x7cba40,
+                              p.input_ticks,uint16_t(actor),actor_equipped_weapon(t),t[4],GetTickCount64()};
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled())
+                    animlog::event(animlog::open(save_dir),monotonic_us(),"host-edge",
+                                   ((seat+1)<<8)|aseq,int(p.evaluation.world),p.eval_prev_258);
+#endif
             }else{
-                p.last_attack_ack=aseq;p.last_attack_accepted=false;
+                p.eval_attack_seq=0;p.last_attack_ack=aseq;p.last_attack_accepted=false;
             }
         }
         if(ack){p.applied_direction=dir;p.applied_input=ack;}
@@ -664,7 +677,7 @@ static void read_human_input(uint8_t *t){
         p.door_tap={};
         p.pending_attack_ticks=0;
         if(uint8_t aseq=p.latch.consume_attack_seq()){
-            p.last_attack_ack=aseq;p.last_attack_accepted=false;
+            p.eval_attack_seq=0;p.last_attack_ack=aseq;p.last_attack_accepted=false;
         }
         p.playback={};p.seen_delay_ms=0;p.latch.clear_presses(); // stale input (no packet for 350 ms) or this seat's menu is open
     }
@@ -1482,6 +1495,7 @@ namespace audit {
 struct Action { unsigned serial=0,seat=0,id=0; bool shot=false; };
 static Action action;
 static unsigned serial,projectile[Capacity+1];
+static uint32_t birth[Capacity+1],observed[Capacity+1];
 struct Swing { uint32_t epoch,generation;unsigned serial;int last; };
 static Swing swings[Capacity+1];
 static bool enabled(){
@@ -1493,7 +1507,10 @@ static uint8_t *allocate(int kind){
     auto *t=FN(0x452710,uint8_t*,int)(kind);
     if(t&&enabled()){
         const unsigned id=field(t,0);
-        if(id&&id<=Capacity)projectile[id]=next();
+        if(id&&id<=Capacity){
+            projectile[id]=next();birth[id]=*(const uint32_t*)0x7cba40;
+            observed[id]=0;
+        }
     }
     return t;
 }
@@ -1501,7 +1518,11 @@ static void swing(uint8_t *t,unsigned id){
     if(!enabled())return;
     auto &s=swings[id];const int v=*(int*)(t+0x22c);
     if(s.epoch!=epoch||s.generation!=life[id])s={epoch,life[id],0,0};
-    if(v>0&&v>s.last)s.serial=next();
+    if(v>0&&v>s.last){
+        s.serial=next();
+        animlog::event(animlog::open(save_dir),monotonic_us(),"native-start",
+                       int(s.serial),int(*(const uint32_t*)0x7cba40),int(((seat_of(t)+1)<<16)|id));
+    }
     s.last=v;
 }
 static Action source(uint8_t *t,bool shot){
@@ -1514,6 +1535,11 @@ static Action source(uint8_t *t,bool shot){
     if(seat<0||seat>=4)return {};
     const auto &st=swings[id];
     const unsigned token=shot?projectile[id]:(st.epoch==epoch&&st.generation==life[id]?st.serial:0);
+    if(shot&&token&&observed[id]!=token){
+        observed[id]=token;
+        animlog::event(animlog::open(save_dir),monotonic_us(),"projectile-origin",
+                       int(token),int(birth[id]),int(((seat+1)<<16)|owner));
+    }
     return {token,unsigned(seat+1),id,shot};
 }
 static int melee(uint8_t *t,int extra){
@@ -6062,7 +6088,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             }
             const uint8_t before_attack=p.input_counters.epoch==v.epoch?p.input_counters.presses[PressAttack]:0;
             p.latch.receive(v,p.input_counters,drop_mask,held_back,uint32_t(packet.useq),p.direction_sequence);
-            if(const uint8_t id=p.latch.take_dropped_attack()){p.last_attack_ack=id;p.last_attack_accepted=false;}
+            if(const uint8_t id=p.latch.take_dropped_attack()){p.eval_attack_seq=0;p.last_attack_ack=id;p.last_attack_accepted=false;}
             // Door taps and explicit attack edges need the direction from this packet.
             if(stale||held_back)p.playback={};
             else if(v.door.id||previous_door.id||v.presses[PressAttack]!=before_attack)
@@ -6090,7 +6116,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             uint8_t d[PressKinds];int wheel=0;
             p.input_counters.take(v,d,wheel);
             if(d[PressAttack]&&v.attack_seq){
-                p.last_attack_ack=v.attack_seq;p.last_attack_accepted=false;
+                p.eval_attack_seq=0;p.last_attack_ack=v.attack_seq;p.last_attack_accepted=false;
                 if(vote_showing()&&v.epoch==epoch){
                     // A more recent blocked edge already supersedes the
                     // unpolled one. Never publish the older id afterward.
@@ -6615,7 +6641,7 @@ static void mission_tick(){
                 if(!p.has_view||p.mission_epoch!=epoch||p.input.epoch!=epoch)continue;
                 if(const auto press=p.latch.cancel_ballot_queue(p.input)){
                     p.pending_attack_ticks=0;
-                    p.last_attack_ack=press;p.last_attack_accepted=false;
+                    p.eval_attack_seq=0;p.last_attack_ack=press;p.last_attack_accepted=false;
                     reply_to_ballot(p,seat,press,p.input_useq,true);
                 }
             }
@@ -6693,8 +6719,19 @@ static void mission_tick(){
         for(int i=0;i<3;i++){
             if(peers[i].eval_attack_seq){
                 uint8_t *t=survivor[i+1];
-                const bool accepted=t&&field(t,0)&&!t[0x64]&&!field(t,0x25e)&&!field(t,0x54)&&*(int*)(t+0x22c)>=13&&
-                                    *(int*)(t+0x22c)>=peers[i].eval_prev_22c;
+                auto &peer=peers[i];
+                const auto &edge=peer.evaluation;
+                const bool same=t&&edge.actor&&edge.actor<=Capacity&&edge.epoch==epoch&&
+                                edge.actor==field(t,0)&&edge.life==life[edge.actor]&&edge.room==t[4];
+                const bool blocked=!same||t[0x64]||field(t,0x25e)||field(t,0x54)||hold_since||
+                                   frozen||vote_showing()||(panel::view.opened&(1u<<(i+1)))||npcdlg::seat_viewing(i+1);
+                const bool held=!blocked&&(peer.latch.active_buttons&1u)&&(peer.latch.input.buttons&1u)&&
+                                !peer.latch.queued[PressAttack]&&actor_equipped_weapon(t)==edge.weapon;
+                const auto tick=*(const uint32_t*)0x7cba40;
+                const auto outcome=edge.check(tick,peer.input_ticks,GetTickCount64(),peer.eval_prev_258,
+                                              peer.eval_prev_22c,same?*(int*)(t+0x22c):0,same,held,blocked);
+                if(outcome==AttackEvaluation::Await)continue;
+                const bool accepted=outcome==AttackEvaluation::Accept;
 #ifdef DRTC_ROAD_BENCH
                 if(t&&animlog::enabled()){
                     auto log=animlog::open(save_dir);
@@ -6702,6 +6739,8 @@ static void mission_tick(){
                     const int key=((i+2)<<8)|peers[i].eval_attack_seq;
                     animlog::event(log,when,"host-press",key,peers[i].eval_prev_258,field(t,0x258));
                     animlog::event(log,when,"host-start",key,*(int*)(t+0x22c),int(accepted));
+                    const auto token=accepted?rewind_hits::audit::swings[edge.actor].serial:0;
+                    animlog::event(log,when,"host-decision",key,int(tick),int(token));
                     if(i==0&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INTERACT_LOG")){
                         int mask=0;
                         for(int bit=1;bit<=0x4000;bit*=2)
