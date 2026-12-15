@@ -452,7 +452,16 @@ static void car_menu_pick(int seat,int word,bool continuous=false){
     // An in-flight start/go selection can be stale when another rider
     // starts the engine. Only execute a choice still on the live menu.
     const int state=int8_t(car[0x23a]);
-    if(!car_choice_allowed(vehicle_menu_pose(state,car_menu_ready(car)),word))return;
+    if(vote_showing()||!car_choice_allowed(vehicle_menu_pose(state,car_menu_ready(car)),word))return;
+    // Native driveout follows the host's body across updates. Running
+    // car-go as a guest alone strands the vehicle beyond the map edge.
+    // The host can also be spectating, with no survivor of their own.
+    if(word==2){
+        const auto host=survivor[0];
+        if(!driver_can_depart(character[0]!=0,host&&host[4]==t[4]&&field(host,0x54)==v)){
+            return;
+        }
+    }
     if(word==1||word==2){
         // Collapse bunched input and the reliable leading edge into at most
         // one engine action per seat per native update.
@@ -3787,6 +3796,12 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
     const uint8_t pose=(!blocked&&self&&!s.header.spectator&&!own_body_dead())?s.header.interaction.menu:0;
     const int n=car_menu_items(pose,car_menu.word,car_menu.label);
+    if(n&&remote_living>=0&&(remote_living&1)){
+        bool riding=false;
+        for(const auto &a:s.actors)
+            if(a.id&&a.kind==1&&a.seat==0&&a.room==self->room&&in_vehicle(a)){riding=true;break;}
+        if(!riding)for(int j=0;j<n;++j)if(car_menu.word[j]==2)car_menu.label[j]="WAIT FOR P1";
+    }
     const uint64_t now=monotonic_us()/1000;
     if(!car_menu.shown&&!car_menu.button.held){car_menu.sel=0;car_menu.since=now;}
 #ifdef DRTC_ROAD_BENCH
@@ -5585,6 +5600,17 @@ static void activate_resumed_run(){
     push_roster();eval_local("dr-sample-unlocks");
     uint8_t activity=2;broadcast(Type::Activity,&activity,1);
 }
+static drmission::DepartureHold departure_hold;
+static bool car_departure_hold(int action){
+    if(!hosting||!lobby_id||!mission::active||!party_active)return false;
+    const auto tick=*(const uint32_t*)0x7cba40;
+    if(action==1){
+        departure_hold.stay(mission::epoch,tick);
+        return true;
+    }
+    if(action!=0)return false;
+    return departure_hold.suppress(mission::epoch,tick);
+}
 static bool mission_owned(int id){
     if(!hosting||!mission::active||!id)return false;
     for(int i=1;i<4;i++)if(seats[i].id&&mission::character[i]==id)return true;
@@ -6163,8 +6189,24 @@ static void mission_tick(){
         bool entering=!active;
         if(entering){active=true;if(!++epoch)++epoch;fx::reset_host();sent_at=0;sent_at_us=0;last_motion_us=last_step_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));memset(actor_stream,0,sizeof(actor_stream));}
         reconcile_team(entering);
+        // Observe actual attachments, including arrival and native player actions.
+        // A command alone need not have boarded or released anyone.
+        static unsigned occupants[4]{};
+        if(entering)memset(occupants,0,sizeof(occupants));
+        for(int i=0;i<4;++i){
+            auto t=survivor[i];
+            unsigned id=t?field(t,0x54):0;
+            if(id>Capacity||(id&&field(thing(id),0)!=id))continue;
+            if(id==occupants[i])continue;
+            char line[48];
+            if(occupants[i]){snprintf(line,sizeof(line),"P%d left the vehicle",i+1);log_line(line);}
+            if(id){snprintf(line,sizeof(line),"P%d is in the vehicle",i+1);log_line(line);}
+            occupants[i]=id;
+        }
         panel::refresh();
         bool frozen=panel::freeze();
+        if(!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing())
+            departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
         if(!frozen){capture_car_wheels();host_anim_log();}
         if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
         if(!frozen&&(panel::native_menu()||npcdlg::host_viewing())){

@@ -286,8 +286,33 @@ constexpr int CarWords=4;
 // Native ignition switches to 3 while trying to start. Its menu stays
 // on START THE CAR until a successful attempt changes the state to 1.
 inline uint8_t vehicle_menu_pose(int state,bool ready){
-    return uint8_t(InVehicle|(ready?CarReady:0)|(state==-2?CarArriving:0)|
+    // State 2 is committed driveout, including the first slow frames.
+    return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
+}
+// A Stay ballot belongs to the whole car. Ignore sustained drive commands
+// until the host observes a short quiet interval in active play. Never
+// count a paused frame, a duplicate tick or time spent on another map.
+struct DepartureHold {
+    uint32_t visit=0,last=0;
+    unsigned quiet=0;
+    bool blocked=false;
+    void stay(uint32_t epoch,uint32_t tick){visit=epoch;last=tick;quiet=0;blocked=true;}
+    void advance(uint32_t epoch,uint32_t tick){
+        if(!blocked)return;
+        if(epoch!=visit){blocked=false;return;}
+        if(tick!=last){
+            last=tick;
+            if(++quiet>=8)blocked=false;
+        }
+    }
+    bool suppress(uint32_t epoch,uint32_t tick){
+        if(!blocked||epoch!=visit)return false;
+        last=tick;quiet=0;return true;
+    }
+};
+inline bool driver_can_depart(bool host_alive,bool host_aboard){
+    return !host_alive||host_aboard;
 }
 inline bool car_choice_allowed(uint8_t pose,int word){
     if(!(pose&InVehicle)||!(pose&CarReady)||word<0||word>=CarWords)return false;

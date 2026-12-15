@@ -1,5 +1,11 @@
 # Where we left off
 
+## 2.7.1 car hotfix candidate, Protocol 78
+
+Update every seat together. A guest driver must wait for a living P1 to board the same vehicle. The group gets the missing survivor vote before driveout. Stay requires a break in drive commands to prevent an immediate second warning. A spectating host has no boarding requirement. The existing car menu and vote messages carry the change. Reject older sessions to prevent updated guests joining unsafe hosts.
+
+The instrumented two-seat wait and two- and three-seat Just GO trials reached their intended outcomes on disposable copies. Validate a fresh drive after regrouping, four-seat admission and the updater separately. Startup script lookup failures remain under investigation. Real Steam and audio were skipped.
+
 ## 2.7.0 release preparation - Protocol 77
 
 All players must update together. Production and instrumented builds passed 55,096 checks each. The first four-seat endurance session passed. Verify the rest of the run separately. Real two-PC Steam and audio testing remain open. Severe jitter can still produce noticeable corrections. Keep the 2.6.0 update test on disposable copies.

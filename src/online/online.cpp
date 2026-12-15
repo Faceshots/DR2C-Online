@@ -170,6 +170,7 @@ static void mission_character(int,int);
 static void resume_saved_run(const char *);
 static const char *saved_owner(int);
 static bool mission_owned(int);
+static bool car_departure_hold(int);
 static int vote_setting(int,int);
 static const char *vote_setting_text();
 static int guest_rule(int);

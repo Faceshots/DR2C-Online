@@ -120,7 +120,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==77);
+        CHECK(Version==78);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -2857,6 +2857,28 @@ int main(int argc,char **argv){
              CHECK(car_choice_allowed(ignition,1)&&!car_choice_allowed(ignition,2));
              CHECK(car_choice_allowed(running,2)&&!car_choice_allowed(running,1));
              CHECK(!car_choice_allowed(vehicle_menu_pose(3,false),1));
+             CHECK(!driver_can_depart(true,false));
+             CHECK(driver_can_depart(true,true));
+             CHECK(driver_can_depart(false,false));
+             DepartureHold gate{};
+             CHECK(!gate.suppress(7,0));
+             gate.stay(7,1);
+             for(uint32_t tick=2;tick<162;tick++){
+                 gate.advance(7,tick);
+                 if(tick%3==0)CHECK(gate.suppress(7,tick));
+             }
+             gate.stay(7,162);
+             for(int i=0;i<20;++i)gate.advance(7,162);
+             gate.advance(7,10000);
+             CHECK(gate.suppress(7,10000));
+             for(int i=1;i<=7;++i)gate.advance(7,10000+i);
+             CHECK(gate.blocked);
+             gate.advance(7,10008);CHECK(!gate.suppress(7,10008));
+             gate.stay(7,0xffffffffu);
+             gate.advance(7,0);CHECK(gate.suppress(7,0));
+             gate.advance(8,1);CHECK(!gate.suppress(8,1));
+             CHECK(vehicle_menu_pose(2,true)==InVehicle);
+             CHECK(!car_choice_allowed(vehicle_menu_pose(2,true),2));
              CHECK(!car_choice_allowed(0,0)&&!car_choice_allowed(running,4));
              CHECK(car_choice_allowed(vehicle_menu_pose(-2,true),0)&&car_choice_allowed(ignition,3));
              CHECK(car_menu_items(InVehicle|CarStopped,word,label)==0); // not ready: the car is still moving
@@ -4258,7 +4280,7 @@ int main(int argc,char **argv){
         CHECK(size==HeaderBytes+sizeof(table)&&decode(bytes,size,packet)&&packet.stream==2);
         CHECK(!host.accept(packet)&&guest.accept(packet)&&!guest.accept(packet));
         CHECK(!decode(bytes,size-1,packet));
-        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,unsigned(Version)+1u}){
+        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,76u,77u,unsigned(Version)+1u}){
             bytes[4]=uint8_t(incompatible);
             CHECK(!decode(bytes,size,packet));
         }

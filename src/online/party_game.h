@@ -356,6 +356,7 @@ static void party_number(void *vm){
         int r=op==100?invite_code::overlay():op==101?invite_code::copy(false):op==102?invite_code::copy(true):invite_code::join();
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
+    if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
