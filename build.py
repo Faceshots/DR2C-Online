@@ -20,6 +20,25 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def compile_local_access(recipe):
+    # The stock immediate words re-enter INTERPRET on generated text for
+    # every local read, write and argument. Emit the same instructions
+    # directly, as endlocals already does. Keep checkvar and its index.
+    changes = [
+        {'old': ': $set checkvar\n\t($ "locals swap " .. locindex neg .. " swaps- drop" $) evaluate\n; immediate',
+         'new': ': $set checkvar\n\tpostpone locals postpone swap locindex neg postpone literal postpone swaps- postpone drop\n; immediate'},
+        {'old': ': $get checkvar\n\t($ "locals " .. locindex neg .. " picks nip" $) evaluate\n; immediate',
+         'new': ': $get checkvar\n\tpostpone locals locindex neg postpone literal postpone picks postpone nip\n; immediate'},
+    ]
+    edits = recipe['patches'].setdefault('deathforth/locals.df', [])
+    for change in changes:
+        existing = [edit for edit in edits if edit['old'] == change['old']]
+        if not existing:
+            edits.append(change)
+        elif existing != [change]:
+            raise ValueError("Conflicting local variable compiler edits")
+
+
 def confirm_car_departure(recipe):
     # Walk exits already call walk-try-end-mission. The car bypasses it.
     # Keep the actual driveout transition and the stock offline path.
@@ -165,6 +184,7 @@ def main():
             strip_pe_debug_dir(stage / name)
         recipe_path = overlay / "script-edits.json"
         recipe = json.loads(recipe_path.read_bytes())
+        compile_local_access(recipe)
         confirm_car_departure(recipe)
         for name in ("online.df", "party.df"):
             script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")

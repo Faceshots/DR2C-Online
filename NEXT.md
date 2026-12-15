@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 2 of 6, script loader
+
+The first nip and drop errors in preserved diagnostics arose inside nested evaluation by the local read and write compiler. Emit the same instructions directly. Other failures occurred outside that stack. Stop transport on incomplete registration or reload. Keep startup and fourth-seat admission under separate review.
+
 ## Protocol 78 review 1 of 6, pilot measurement
 
 Use a new isolated sandbox per run. Verify the ready marker on every seat, record the case and seed, and retain the first failure. The separate send-clock fake transport is opt-in. Only use test clipboard files and muted disposable profiles. A successful launch alone gives no mission credit.
