@@ -1,5 +1,11 @@
 # Where we left off
 
+## Protocol 78 | controlled physical exits
+
+Two-seat sewer and garage checks used the native ladder and walk-out zone placed in the entry room. P2 walked through a real door. P1 used the native target after the split. Both clients showed the warning naming P2, then reached the same next mission with P2 spectating. The sewer run kept P1 item 28 and did not transfer P2 item 10. Neither participant started with equipment in the final garage run. The queued startcheck grant of eight food and two flashlights accounts for the repeated trunk delta. The game confirmed flashlight ID 103.
+
+Keep natural traversal, a garage run with a unique P2 item, full D5 ballot repetitions, P3 inventory and the remaining attack phase discrepancies open. Capture bracket ticks before tuning a countdown. Check the spectator car lighting on arrival. No four-seat runs until the startup cause is known. The subsequent bench-only walker changes do not replace the review-23 production package.
+
 ## Protocol 78 | guarded qualification and reconnect lighting
 
 Keep four-player launches on hold until the script crash is explained. No write history identifies another agent. The isolated launcher records per-seat inputs before boot and preserves a failed sandbox. The five review-21 through review-23 controls had 599 identical files per seat including 589 scripts and no changes at final comparison. This cannot exclude temporary edits.

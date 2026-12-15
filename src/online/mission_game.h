@@ -550,7 +550,7 @@ static bool get_in_car(int seat,uint8_t *t){
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
 #ifdef DRTC_ROAD_BENCH
 static uint32_t walk_epoch,entry_epoch;
-static float entry_x;
+static float entry_x,walk_y;
 static uint64_t walk_started;
 static bool test_walk_exit(){
     static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_HOST_WALK_EXIT");
@@ -605,6 +605,9 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
                 as_player(t,"\"QA-P2\" player .character@ .name!");
                 log_line("test: indoor split P1 in first room and P2 away");
                 if(test_walk_exit()){
+                    // In the sewer and garage controls the native exit object
+                    // is placed up the entry aisle. Never move either survivor.
+                    walk_y=split==road_bench::SplitExit::Indoor?1.f:-1.f;
                     walk_epoch=epoch;walk_started=GetTickCount64();
                     log_line("test: walk to exit armed");
                     return;
@@ -722,10 +725,24 @@ static void read_human_input(uint8_t *t){
                 // Steer through the same movement fields without changing position.
                 const float dx=entry_x-*(float*)(t+0x2c);
                 const float x=std::abs(dx)>4.f?(dx>0.f?1.f:-1.f):0.f;
-                const float y=x==0.f?1.f:0.f;
+                const float y=x==0.f?walk_y:0.f;
                 *(float*)(t+0x16c)=x;*(float*)(t+0x170)=y;
                 *(float*)(t+0x158)=FN(0x41d4e0,float,float,float)(x,y);
-                *(uint32_t*)(t+0x260)=elapsed%450<100?4:0;
+                // Native input ran before this injected Use. Arm its interaction
+                // mask on each edge, just as a remote Use does, and only accept
+                // the game-selected target in the current room.
+                const bool use=walk_y<0.f&&elapsed%200<80;
+                *(uint32_t*)(t+0x260)=use?4:0;
+                if(use&&!(field(t,0x264)&4)){
+                    *(uint32_t*)(t+0x270)=0x8000a1feu;
+                    *(uint32_t*)(t+0x274)=*(uint32_t*)0x530320;
+                    auto target=FN(0x45b9b0,uint8_t*,uint8_t*,int)(t,8);
+                    if(target&&target[4]==t[4]&&*(void**)(target+0x94)){
+                        *(uint32_t*)(t+0x270)=0;
+                        log_line("test: walker used native exit target");
+                        open_dialogue(target,t);
+                    }
+                }
             }
         }
 #endif
@@ -4099,6 +4116,22 @@ static void test_door_walk(const Scene &s,Input &v){
                                          tx,ty,facing,int(enterable),px,py,s.header.room,s.header.door_count);log_line(l);
     }
     float mx=tx-px,my=ty-py;
+#ifdef DRTC_ROAD_BENCH
+    // The parking deck has a line of wrecks between the two doors.
+    // Walk up the right-hand aisle before turning back to the door.
+    static const auto split=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
+    if(test_walk_exit()&&split==road_bench::SplitExit::Garage&&s.header.room==1&&
+       facing==0&&s.header.room_columns==31&&s.header.room_rows==18){
+        // Door columns vary across seeds. The aisle stays at column 19.
+        if(py>15.f*16.f){
+            // Clear the narrow entrance before steering sideways.
+            mx=0.f;my=-1.f;
+        }else if(my<-40.f){
+            mx=19.f*16.f+8.f-px;
+            my=std::abs(mx)>8.f?0.f:std::max(my,-48.f);
+        }else if(std::abs(mx)>10.f)my=0.f;
+    }
+#endif
     if(best<20.f*20.f){
         constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};
         // Stay aimed at the actual doorway if a crowd nudges the walker
