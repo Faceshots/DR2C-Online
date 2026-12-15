@@ -558,9 +558,10 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     static const char *drops=getenv("DRTC_TEST_GUEST_DROPS");
     static const bool log=getenv("DRTC_TEST_INTERACT_LOG")!=nullptr;
 #ifdef DRTC_ROAD_BENCH
-    // S001c: exercise the stock leave handler only after a real crossing.
+    // Exercise the selected native exit choice only after a real crossing.
     // Avoid deferred script polls after the mission dictionary is unloaded.
-    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INDOOR_SPLIT")){
+    static const auto split=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
+    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&split!=road_bench::SplitExit::Off){
         static uint32_t visit;
         static uint64_t apart;
         static bool prompted;
@@ -577,7 +578,10 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
                 prompted=true;
                 as_player(t,"\"QA-P2\" player .character@ .name!");
                 log_line("test: indoor split P1 in first room and P2 away");
-                as_player(host,"mission{ cyoa-leave-location }");
+                const char *choice=split==road_bench::SplitExit::Sewer?"cyoa{ cyoa-exit-ladder }":
+                    split==road_bench::SplitExit::Garage?"map{ roomgen{ cyoa{ leaveonfoot } } }":
+                    "mission{ cyoa-leave-location }";
+                as_player(host,choice);
             }
         }
     }
@@ -6892,6 +6896,17 @@ static void mission_tick(){
     }else if(replica.shown.header.number&&party_active&&(guest_on_road||town_session)){
         panel::refresh_menu();
         if(!console_captures()&&!panel::native_menu()&&!npcdlg::guest_viewing()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STOP_TRACE")){
+            static unsigned last_epoch,last_role;
+            const auto &frame=replica.shown.header;
+            if(last_epoch!=frame.epoch||last_role!=unsigned(frame.spectator)){
+                last_epoch=frame.epoch;last_role=frame.spectator;
+                char msg[100];snprintf(msg,sizeof(msg),"test: stop view %u %u %u",last_epoch,
+                                      unsigned(frame.seat),last_role);log_line(msg);
+            }
+        }
+#endif
         if(replica.shown.header.spectator){switch_requested=false;return;}
         float axes[2]{};
 #ifdef DRTC_ROAD_BENCH

@@ -6,10 +6,12 @@ static void tick(){
     if(!requested)return;
     static Route route;
     // The opt-in campaign bench continues after returning to the road.
-    if(route.finished&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+    static const bool campaign=getenv("DRTC_FAKE_STEAM")&&
+        (getenv("DRTC_TEST_WALK_OUT")||enabled(getenv("DRTC_TEST_NEXT_STOP")));
+    if(route.finished&&campaign&&
        !mission::active&&road_state(state()))route={};
     const bool shared_host=hosting && lobby_id && party_active && in_shared_run;
-    if(shared_host&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+    if(shared_host&&campaign&&
        !hold_since&&!run_ending&&eventvote::modal()&&eventvote::ballot.id&&
        !eventvote::resolving&&eventvote::pending_choice<0&&eventvote::ballot.count==1&&
        eventvote::num(0x13e8)>=eventvote::num(0x13ec)){

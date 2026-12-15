@@ -125,13 +125,38 @@ static void sample(){
         memcpy(previous,current,sizeof(current));advance();
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Numeric inventory and raw supply counters. Compare only delivered snapshots.
+static void trace_stop(const MenuState &v){
+    static const bool trace=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STOP_TRACE");
+    if(!trace)return;
+    static MenuState previous;
+    if(previous.epoch==v.epoch&&previous.revision==v.revision&&previous.deployed==v.deployed&&
+       !memcmp(previous.supplies,v.supplies,sizeof(v.supplies))&&
+       !memcmp(previous.weapons,v.weapons,sizeof(v.weapons)))return;
+    previous=v;
+    char msg[220];
+    snprintf(msg,sizeof(msg),"test: stop state %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
+        unsigned(v.epoch),unsigned(v.revision),unsigned(v.deployed),
+        unsigned(v.supplies[0]),unsigned(v.supplies[1]),unsigned(v.supplies[2]),unsigned(v.supplies[3]),
+        unsigned(v.supplies[4]),unsigned(v.supplies[5]),unsigned(v.supplies[6]),
+        unsigned(v.weapons[0][0]),unsigned(v.weapons[0][1]),unsigned(v.weapons[0][2]),
+        unsigned(v.weapons[1][0]),unsigned(v.weapons[1][1]),unsigned(v.weapons[1][2]));
+    log_line(msg);
+}
+#endif
 static void refresh(){
     sample();publish_crew();
     uint64_t now=GetTickCount64();if(now<next_send)return;
     next_send=now+100;
     for(int i=1;i<4;i++){
         auto &p=peers[i-1];if(!p.connection||!p.has_view||p.mission_epoch!=epoch){sent[i]={};continue;}
-        if(memcmp(&sent[i],&view,sizeof(view))&&send_packet(p,Type::MenuState,&view,sizeof(view)))sent[i]=view;
+        if(memcmp(&sent[i],&view,sizeof(view))&&send_packet(p,Type::MenuState,&view,sizeof(view))){
+            sent[i]=view;
+#ifdef DRTC_ROAD_BENCH
+            trace_stop(view);
+#endif
+        }
     }
 }
 static void apply(int seat,const MenuCommand &cmd){
@@ -190,6 +215,9 @@ static bool receive(Peer &p,const drnet::Packet &packet){
     }
     int seat=local_slot();if(seat<1||seat>3)return false;
     view=v;
+#ifdef DRTC_ROAD_BENCH
+    trace_stop(view);
+#endif
     if(!(v.deployed&(1u<<seat))){
         bool dismiss=native_menu();
         opened=false;restore_projection();

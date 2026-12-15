@@ -26,6 +26,21 @@ struct Admission {
     }
 };
 
+enum class SplitExit { Off, Indoor, Sewer, Garage };
+inline SplitExit split_exit(const char *value){
+    if(enabled(value))return SplitExit::Indoor;
+    if(value&&!std::strcmp(value,"sewer"))return SplitExit::Sewer;
+    if(value&&!std::strcmp(value,"garage"))return SplitExit::Garage;
+    return SplitExit::Off;
+}
+// Only the first question differs between the three native exit routes.
+inline int exit_pick(SplitExit route,const char *title){
+    if(route==SplitExit::Off||!title)return -1;
+    if(!std::strcmp(title,"OH NO!"))return 1;
+    if(route==SplitExit::Indoor)return !std::strcmp(title,"LEAVING")?1:-1;
+    return !std::strcmp(title,"The Way Out")?(route==SplitExit::Sewer?0:1):-1;
+}
+
 struct Route {
     bool finished=false, picked=false, submitted=false;
     bool ready(bool shared_host,bool in_location,bool peer_ready,bool blocked){

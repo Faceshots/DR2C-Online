@@ -794,6 +794,16 @@ int main(int argc,char **argv){
         CHECK(!drlocal::departure_title(nullptr) && !drlocal::departure_title("LEAVING now"));
         using namespace road_bench;
         CHECK(enabled("1") && !enabled(nullptr) && !enabled("") && !enabled("0") && !enabled("1extra"));
+        CHECK(split_exit(nullptr)==SplitExit::Off&&split_exit("0")==SplitExit::Off);
+        CHECK(split_exit("sewerX")==SplitExit::Off&&split_exit("garage ")==SplitExit::Off);
+        CHECK(exit_pick(split_exit("1"),"LEAVING")==1);
+        CHECK(exit_pick(split_exit("garage"),"The Way Out")==1);
+        CHECK(exit_pick(split_exit("sewer"),"The Way Out")==0);
+        CHECK(exit_pick(split_exit("sewer"),"OH NO!")==1);
+        CHECK(exit_pick(SplitExit::Off,"OH NO!")==-1);
+        CHECK(exit_pick(SplitExit::Garage,"The Way Out of the Tutorial")==-1);
+        CHECK(exit_pick(SplitExit::Indoor,nullptr)==-1);
+        CHECK(exit_pick(SplitExit::Indoor,"The Way Out")==-1);
         Route route;
         CHECK(!route.ready(false,false,true,false) && !route.ready(true,false,false,false));
         CHECK(!route.ready(true,false,true,true) && route.ready(true,false,true,false));
