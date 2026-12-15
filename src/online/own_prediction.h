@@ -96,6 +96,9 @@ struct ContactHistory {
 struct ReplayContacts {
     const ContactHistory::Slice *history=nullptr;
     uint16_t self=0;
+#ifdef DRTC_ROAD_BENCH
+    unsigned *evidence=nullptr;
+#endif
     void center(const Actor &a,float &x,float &y)const{
         x=a.x*.25f;y=a.y*.25f;
         if(!history)return;
@@ -118,6 +121,9 @@ inline void clip_prop_overlap(const Scene &scene,float radius,float &x,float &y,
         const float gap_x=dx-edge_x,gap_y=dy-edge_y;
         const float squared=gap_x*gap_x+gap_y*gap_y;
         if(squared>=radius*radius)continue;
+#ifdef DRTC_ROAD_BENCH
+        if(contacts.evidence)*contacts.evidence|=4u;
+#endif
         if(squared>0.f){
             const float push=radius/std::sqrt(squared);
             x=cx+edge_x+gap_x*push;y=cy+edge_y+gap_y*push;
@@ -169,6 +175,9 @@ inline void native_thing_move(const Scene &scene,MoveState &m,const MoveParams &
         const EntryTile occupied=p.entry.contains(m.x,m.y)?p.entry:EntryTile{};
         float rx,ry;resolve_pos_dir(scene,nx,ny,rx,ry,occupied);
         if(rx!=0.f||ry!=0.f){
+#ifdef DRTC_ROAD_BENCH
+        if(contacts.evidence)*contacts.evidence|=8u;
+#endif
             nx+=0.5f*rx;ny+=0.5f*ry;
             if(ry!=0.f)m.vy*=-0.25f;
             if(rx!=0.f)m.vx*=-0.25f;
@@ -213,6 +222,9 @@ inline void native_step(const Scene &scene,MoveState &m,const MoveParams &p,int8
             float cx,cy;contacts.center(a,cx,cy);
             const float dx=cx-m.x,dy=cy-m.y,d2=dx*dx+dy*dy;
             if(dx*m.vx+dy*m.vy<=0||d2>=clearance*clearance)continue;
+#ifdef DRTC_ROAD_BENCH
+            if(contacts.evidence)*contacts.evidence|=(teammate?2u:1u);
+#endif
             drag+=(teammate?.025f:.08f)*(1.f-d2/(clearance*clearance));
             if(drag>=.14f)break;
         }
@@ -267,6 +279,10 @@ struct OwnPrediction {
     uint32_t steps=0,acked_step=0;int8_t acked_x=0,acked_y=0;bool acked_held=false,have_acked=false; // guest step count, newest acked step
     int32_t tick_base=0;bool have_base=false;uint64_t slip_since_us=0;int32_t last_slip=0;
     // Statistics (local only).
+#ifdef DRTC_ROAD_BENCH
+    // Replay mask: crowd, teammate, prop, tile, discontinuity, unsupported.
+    unsigned replay_contacts=0;float replay_delta=0.f;
+#endif
     unsigned corrections=0,snaps=0,replays=0,slips=0;float last_error_px=0.f,max_blend_px=0.f;
 
     struct EntryDraw {
@@ -390,20 +406,34 @@ struct OwnPrediction {
             if(current.adjoins(params.entry))p.entry=current;
         }
         params=p;
+#ifdef DRTC_ROAD_BENCH
+        replay_contacts=(same?0u:16u)|((p.flags&OwnUnsupported)?32u:0u);
+#endif
         if(!(p.flags&OwnUnsupported)){
             // Host ahead: it already ran ticks for the oldest unacknowledged steps. Host behind: it will
             // run the acknowledged input again.
             unsigned first=0;
             if(slip>0)first=std::min<unsigned>(unsigned(slip),count);
-            for(int32_t k=0;k<-slip;k++)native_step(scene,next,p,acked_x,acked_y,false,acked_held);
+            ReplayContacts repeated{};
+#ifdef DRTC_ROAD_BENCH
+            repeated.evidence=&replay_contacts;
+#endif
+            for(int32_t k=0;k<-slip;k++)native_step(scene,next,p,acked_x,acked_y,false,acked_held,repeated);
             for(unsigned i=first;i<count;i++){
                 const auto &e=ring[(head+i)%Ring];
                 const uint32_t tick=anchor_tick+i-first+1;
                 const auto *slice=anchor_tick&&int32_t(scene.header.tick-tick)>0?contacts.at(tick):nullptr;
-                native_step(scene,next,p,e.x,e.y,e.attack,e.held,{slice,self.id});
+                ReplayContacts sample{slice,self.id};
+#ifdef DRTC_ROAD_BENCH
+                sample.evidence=&replay_contacts;
+#endif
+                native_step(scene,next,p,e.x,e.y,e.attack,e.held,sample);
             }
         }
         ++replays;
+#ifdef DRTC_ROAD_BENCH
+        replay_delta=same?std::hypot(next.x-state.x,next.y-state.y):0.f;
+#endif
         const float ex=shown_x-next.x,ey=shown_y-next.y,err=std::sqrt(ex*ex+ey*ey);
         if(!same||!batch.start||now_us<batch.start||now_us-batch.start>4000){
             const bool fresh=same&&last_host_us&&now_us>=last_host_us&&

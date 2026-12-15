@@ -904,6 +904,7 @@ static void bench_host(){
 }
 static void enter_run();static void enter_town();static bool at_title();
 #ifdef DRTC_ROAD_BENCH
+#include "road_bench_gate.h"
 namespace npcdlg { static bool bench_cmd(const char *cmd); }
 #endif
 static void bench_eval(){
@@ -912,20 +913,22 @@ static void bench_eval(){
     // the run through a raw script while any guest is awaiting admission.
     static uint64_t joined_at;
     if(const char *count=getenv("DRTC_TEST_EXPECT_PLAYERS");count&&getenv("DRTC_FAKE_STEAM")){
-        static const uint64_t opened=GetTickCount64();
-        static bool aborted;
-        if(aborted)return;
+        static road_bench::Admission gate{GetTickCount64()};
+        static const char *signal=getenv("DRTC_TEST_SEAT_BARRIER");
+        if(gate.state==road_bench::Admission::Failed)return;
         if(!joined_at){
             const int wanted=atoi(count);
             int participants=1;
             for(const auto &peer:peers)
                 if(peer.connection&&peer.session.phase==drnet::Phase::Ready)++participants;
             const auto now=GetTickCount64();
-            if(now-opened>35000){
-                log_line("test: admission timeout, start cancelled");aborted=true;return;
+            const bool booted=gate.signalled||!signal||GetFileAttributesA(signal)!=INVALID_FILE_ATTRIBUTES;
+            const auto result=gate.poll(now,booted,wanted,participants,
+                game_mode&&hosting&&lobby_id&&at_title()&&!party_active);
+            if(result==road_bench::Admission::Failed){
+                log_line("test: admission timeout, start cancelled");return;
             }
-            if(wanted<2||wanted>4||!game_mode||!hosting||!lobby_id||participants!=wanted||
-               !at_title()||party_active||now-opened<16000)return;
+            if(result!=road_bench::Admission::Ready)return;
             joined_at=now;
             log_line("test: all expected guests ready");
         }

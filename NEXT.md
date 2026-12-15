@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 1 of 6, pilot measurement
+
+Use a new isolated sandbox per run. Verify the ready marker on every seat, record the case and seed, and retain the first failure. The separate send-clock fake transport is opt-in. Only use test clipboard files and muted disposable profiles. A successful launch alone gives no mission credit.
+
 ## 2.7.1 car hotfix candidate, Protocol 78
 
 Update every seat together. A guest driver must wait for a living P1 to board the same vehicle. The group gets the missing survivor vote before driveout. Stay requires a break in drive commands to prevent an immediate second warning. A spectating host has no boarding requirement. The existing car menu and vote messages carry the change. Reject older sessions to prevent updated guests joining unsafe hosts.

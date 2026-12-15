@@ -643,14 +643,21 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 // the button was disabled (as the game's input would find it).
 static void test_vote_clicks(){
     using namespace eventvote;
-    static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    static const char *base_spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    const char *spec=base_spec;
+    bool summary=false;
 #ifdef DRTC_ROAD_BENCH
+    // A normal location requires the host to click the one-choice summary
+    // before any road HUD can be observed. Do not auto-answer other dialogs.
+    summary=hosting&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SUMMARY_OK")&&
+        modal()&&ballot.count==1&&!strcmp((const char*)data(),"MISSION SUMMARY");
+    if(summary)spec="1250:0";
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
        !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
 #endif
     if(!spec||!modal())return;
     const uint32_t id=hosting?ballot.id:prompt.id;
-    if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
+    if(!id||(!summary&&(hosting?ballot.mode:prompt.mode)!=Timed)||(!hosting&&!displayed))return;
     static uint32_t seen;static uint64_t since;static unsigned done;
     const uint64_t now=GetTickCount64();
     if(seen!=id){seen=id;since=0;done=0;}

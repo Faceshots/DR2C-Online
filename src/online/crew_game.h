@@ -43,11 +43,32 @@ static CrewEntry read_crew(int slot){
     }
     return entry;
 }
+#ifdef DRTC_ROAD_BENCH
+// Observe changes on the host and after validation on guests. Use only
+// run-local numeric slots, without printing names or appearance data.
+static void trace_car_crew(const CrewEntry &v){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_CAR_ROSTER");
+    if(!enabled||v.slot>=8)return;
+    static CrewEntry last[8];
+    static bool seen[8];
+    if(seen[v.slot]&&!memcmp(&v,&last[v.slot],sizeof(v)))return;
+    seen[v.slot]=true;last[v.slot]=v;
+    char msg[160];
+    snprintf(msg,sizeof(msg),"test: car roster %u %u %u %u %u %u %u %u %u %u %u %u",
+             unsigned(v.slot),unsigned(v.id),unsigned(v.owner),unsigned(v.fielded),unsigned(v.health),
+             unsigned(v.slots),unsigned(v.weapons[0]),unsigned(v.weapons[1]),unsigned(v.weapons[2]),
+             unsigned(v.stacks[0]),unsigned(v.stacks[1]),unsigned(v.stacks[2]));
+    log_line(msg);
+}
+#endif
 static void publish_crew(){
     uint64_t now=GetTickCount64();if(now<next_crew)return;
     next_crew=now+100;
     for(int i=0;i<8;i++){
         crew[i]=read_crew(i);
+#ifdef DRTC_ROAD_BENCH
+        trace_car_crew(crew[i]);
+#endif
         for(auto &p:peers){
             if(p.session.phase!=drnet::Phase::Ready||!memcmp(&p.last_crew[i],&crew[i],sizeof(CrewEntry)))continue;
             if(send_packet(p,Type::CrewEntry,&crew[i],sizeof(CrewEntry)))p.last_crew[i]=crew[i];
@@ -68,5 +89,8 @@ static bool receive_crew(const CrewEntry &v){
         for(auto n:v.stacks)if(n>999)return false;
     }
     road_names_dirty |= crew[v.slot].id!=v.id||memcmp(crew[v.slot].look,v.look,40)!=0;
+#ifdef DRTC_ROAD_BENCH
+    trace_car_crew(v);
+#endif
     crew[v.slot]=v;crew_dirty=true;return true;
 }

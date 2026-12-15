@@ -247,6 +247,22 @@ static void draw_host_road(void (*draw)()){
         if(*(uintptr_t*)(b+0xe4)==uintptr_t(host_road_blurb))*(uintptr_t*)(b+0xe4)=0x4b6c00;
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Compare the exact rendered supply label without logging its text.
+static void audit_road_label(const drroad::Hud &hud){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL");
+    if(!enabled||!hud.seq||!hud.supplies[0])return;
+    static uint32_t previous;
+    if(previous==hud.seq)return;
+    previous=hud.seq;
+    uint32_t hash=2166136261u;
+    for(unsigned char c:hud.supplies){if(!c)break;hash=(hash^c)*16777619u;}
+    char l[100];
+    snprintf(l,sizeof(l),"test: road label seq=%u hash=%08x gas=%u portraits=%u",
+             unsigned(hud.seq),unsigned(hash),unsigned(hud.gas),unsigned(hud.portraits));
+    log_line(l);
+}
+#endif
 static void host_road_hud(){
     const uint64_t now=GetTickCount64();road_drawn_at=now;publish_road_scenery(now);if(now-road_hud_at<32)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
@@ -341,6 +357,9 @@ static void host_road_hud(){
     hud.colour_phase=uint16_t(*(const uint32_t*)0x7cba3c%360);
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(!road_hud_sent.backdrop&&getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop on, state %x",state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 // Protocol 38: once the host's screen leaves its road (the event screen draws black behind its panel), the guests
@@ -354,6 +373,9 @@ static void host_road_backdrop(){
     if(hud.backdrop==road_hud_sent.backdrop&&hud.away==road_hud_sent.away)return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(getenv("DRTC_TEST_HUD_LOG")){char l[80];snprintf(l,sizeof(l),"test: backdrop %d away %d, state %x",hud.backdrop,hud.away,state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 static uint32_t road_palette_tick;
@@ -434,6 +456,9 @@ static void guest_road_hud(){
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
                 FN(0x474b80,void,const char*,int)(road_hud.supplies,1);
+#ifdef DRTC_ROAD_BENCH
+                audit_road_label(road_hud);
+#endif
             }
             // Only the rainbow glyph palette uses the remote clock. Keep the
             // guest's simulation tick and its other UI colours local.

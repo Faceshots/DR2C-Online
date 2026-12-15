@@ -29,6 +29,25 @@ static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
     {
+        using Gate=road_bench::Admission;
+        Gate cold{1000};
+        CHECK(cold.poll(36031,false,4,3,true)==Gate::Waiting);
+        CHECK(cold.poll(42281,true,4,3,true)==Gate::Waiting);
+        CHECK(cold.poll(42578,true,4,4,true)==Gate::Ready);
+        Gate absent{1000};
+        CHECK(absent.poll(18000,true,4,3,true)==Gate::Waiting);
+        CHECK(absent.poll(53001,true,4,4,true)==Gate::Failed);
+        CHECK(absent.poll(53002,true,4,4,true)==Gate::Failed);
+        Gate crashed{1000};
+        CHECK(crashed.poll(181001,false,4,4,true)==Gate::Failed);
+        Gate warm{1000};
+        CHECK(warm.poll(3000,true,2,2,true)==Gate::Waiting);
+        CHECK(warm.poll(17000,true,2,2,false)==Gate::Waiting);
+        CHECK(warm.poll(17100,true,2,2,true)==Gate::Ready);
+        Gate wrong{1000};
+        CHECK(wrong.poll(18000,true,5,5,true)==Gate::Failed);
+    }
+    {
         using namespace drmission;
         ActionFeedback q{};
         int closed=0;auto close=[&](const auto &,auto result){closed+=1+int(result);};
