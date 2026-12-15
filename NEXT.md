@@ -1,5 +1,13 @@
 # Where we left off
 
+## Protocol 78 | guarded qualification and reconnect lighting
+
+Keep four-player launches on hold until the script crash is explained. No write history identifies another agent. The isolated launcher records per-seat inputs before boot and preserves a failed sandbox. The five review-21 through review-23 controls had 599 identical files per seat including 589 scripts and no changes at final comparison. This cannot exclude temporary edits.
+
+At 300 ms simulated RTT, 5% loss and 30 ms jitter each way, review-22 passed its control checks but lost the guest night tint during reconnect. Review-23 retains only validated lighting for the same mission, room, dimensions and seat until replacement, invalidation or 10 s. Both captures stayed dark. Host tick 1681 held for five seconds, 13 of 13 presses evaluated once. Camp control only. Keep D5 and older ballot evidence separate.
+
+Review-22 walked P1 to the indoor exit after P2 crossed to room 3. Both confirmed GO, the guest spectated and their item did not transfer to P1 or the trunk. Three-seat Rest Stop GO passed the 2-1 choice and spectator checks. No complete matrix credit. Local production review ZIP under build/menu-release-23 only. Scheduled runs stay on their original build.
+
 ## Protocol 78 | title EXIT size adjustment
 
 Final sign scale 1.4, down 20% from 1.75. Kept the raised placement and right margin. The board hit area scales with the sprite. Both isolated copies loaded the new test DLL. All 42 captured frames retained the full EXIT lettering. Production output is staged in build/menu-release-20. Earlier size notes below describe the prior version.

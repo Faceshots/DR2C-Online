@@ -58,6 +58,7 @@ static Scene patch_scene{};
 static uint32_t visit_frame=0,visit_epoch=0,draw_ticket=0;
 // Guest: the current location's terrain (Protocol 27) and the destination window it proved for a door crossing.
 static TerrainCache terrain_cache;
+static RecoveryLighting recovery_lighting;
 static drlight::Receiver live_grid;
 static drlight::LiveActivity live_activity;
 static bool live_lighting_recent(){
@@ -3661,18 +3662,17 @@ struct NativeTileTint {
         memcpy((void*)0x9d62c0,&gloom,4);memcpy((void*)0x9d62c8,&size,4);
     }
 };
-static void prepare_tile_lighting(const Frame& h,float camera_x,float camera_y,int x0,int y0,int x1,int y1){
+static void prepare_tile_lighting(const Frame& h,const TerrainRoom &room,bool retained,float camera_x,float camera_y,int x0,int y0,int x1,int y1){
     tile_lights.width=tile_lights.height=0;sign_light_count=0;
-    if(h.room>=TerrainRooms || h.epoch!=terrain_cache.epoch)return;
-    const auto& room=terrain_cache.rooms[h.room];
     const bool stable=room.lights.ready&&!room.lights.cells.empty();
     const auto& tint=room.tint;
     if(tint.epoch!=h.epoch || tint.room!=h.room)return;
     if(!tint.size)return;
-    const auto& snap=live_grid.shown;
+    const auto& snap=retained?recovery_lighting.grid:live_grid.shown;
+    const auto& sources=retained?recovery_lighting.sources:live_emitters;
     const uint64_t receipt_now=GetTickCount64();
-    bool grid=live_activity.grid(receipt_now)&&snap.head.epoch==h.epoch&&snap.head.room==h.room;
-    bool list=live_activity.emitters(receipt_now)&&live_emitters.epoch==h.epoch&&live_emitters.room==h.room;
+    bool grid=(retained||live_activity.grid(receipt_now))&&snap.head.epoch==h.epoch&&snap.head.room==h.room;
+    bool list=(retained||live_activity.emitters(receipt_now))&&sources.epoch==h.epoch&&sources.room==h.room;
     NativeTileTint native(tint,camera_x,camera_y);
     tile_lights.left=h.left+x0;tile_lights.top=h.top+y0;
     tile_lights.tint=&tint;tile_lights.camera_x=camera_x;tile_lights.camera_y=camera_y;
@@ -3693,8 +3693,8 @@ static void prepare_tile_lighting(const Frame& h,float camera_x,float camera_y,i
         static_tiles+=fixed!=nullptr;
         drlight::Corners dynamic{};
         if(moving)dynamic=*moving;
-        if(list)for(unsigned k=0;k<live_emitters.count;++k){
-            const auto& v=live_emitters.lights[k];const int reach=int(v.radius/8.f);
+        if(list)for(unsigned k=0;k<sources.count;++k){
+            const auto& v=sources.lights[k];const int reach=int(v.radius/8.f);
             if(std::abs(x-int(v.x/16))>reach||std::abs(y-int(v.y/16))>reach)continue;
             for(int i=0;i<4;++i){
                 const float dx=(x+i/2)*16-v.x,dy=(y+i%2)*16-v.y,r2=v.radius*v.radius;
@@ -3727,7 +3727,7 @@ static void prepare_tile_lighting(const Frame& h,float camera_x,float camera_y,i
             for(unsigned i=0;i<4;++i)memcpy(result.wet[i],quad+32*i+16,3);
             result.has_wet=true;
         }
-        if(!fixed&&!moving&&(!list||!live_emitters.count)){
+        if(!fixed&&!moving&&(!list||!sources.count)){
             std::fill_n(result.added,3,0.f);
             continue;
         }
@@ -5179,10 +5179,14 @@ static void render(){
         &terrain_cache.rooms[s.header.room]:nullptr;
     const auto* tint=lightroom && lightroom->tint.epoch==s.header.epoch && lightroom->tint.room==s.header.room?
         &lightroom->tint:nullptr;
+    const bool retained=!preview&&!cover&&recovery_lighting.use(s.header,tint!=nullptr,GetTickCount64());
+    if(retained)tint=&recovery_lighting.room.tint;
     uint32_t tile_draw_rng=*(const uint32_t*)0x567f60;
     for(int c=0;c<3;++c)render_water[c]=tint?tint->water[c]:1.f;
     tile_lights.width=tile_lights.height=0;
-    if(!cover)prepare_tile_lighting(s.header,light_cx,light_cy,x0,y0,x1,y1);
+    if(!cover&&tint)prepare_tile_lighting(s.header,retained?recovery_lighting.room:*lightroom,
+                                         retained,light_cx,light_cy,x0,y0,x1,y1);
+    else sign_light_count=0;
     // Blood belongs to the shown room: a preview of another room hides it.
     const bool blood=!cover && !preview;
     // Cached terrain carries no interaction authority. Only use a checked
@@ -5904,6 +5908,10 @@ static void apply_pending_weapon(Peer &p,int seat,uint64_t now_ms){
     cycle_weapon(survivor[seat],steps);
 }
 static void clear_view(bool recovering){
+    const auto &old=replica.shown.header;
+    if(recovering&&hold_since&&old.epoch==terrain_cache.epoch&&old.room<TerrainRooms)
+        recovery_lighting.capture(old,terrain_cache.rooms[old.room],live_grid.shown,live_emitters,live_activity,GetTickCount64());
+    else recovery_lighting={};
     if(recovering)hold_view.wait_until=0;
     else hold_view={};
     door_timing={};

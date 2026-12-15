@@ -561,6 +561,26 @@ int main(int argc,char **argv){
         drlight::ambient_rgb_ex(wrong,4,12,false,0,.5f,rgb);CHECK(rgb[0]==1&&rgb[1]==1&&rgb[2]==1);
         drmission::TerrainCache cache;cache.reset(9);cache.rooms[2].complete=true;
         CHECK(cache.set_tint(tint)&&cache.rooms[2].tint.second==86399);
+        {
+            drmission::Frame f{};f.epoch=9;f.room=2;f.number=12;f.seat=1;f.room_columns=20;f.room_rows=22;
+            auto &room=cache.rooms[2];room.width=20;room.height=22;
+            drlight::Snapshot grid;grid.head.epoch=9;grid.head.room=2;
+            drlight::Emitters sources{};sources.epoch=9;sources.room=2;
+            drmission::RecoveryLighting kept;
+            kept.capture(f,room,grid,sources,{950,980},1000);
+            CHECK(kept.use(f,false,6400)&&kept.room.tint.second==86399);
+            CHECK(!kept.room.complete&&kept.room.index.empty()&&kept.room.dict.empty());
+            CHECK(kept.grid.head.epoch==9&&kept.sources.epoch==9);
+            CHECK(!kept.use(f,true,6500)&&!kept.use(f,false,6600));
+            for(int i=0;i<5;i++){
+                kept.capture(f,room,grid,sources,{},1000);
+                CHECK(!kept.grid.head.epoch&&!kept.sources.epoch);
+                auto other=f;
+                if(i==0)other.epoch++;if(i==1)other.room++;if(i==2)other.seat++;
+                if(i==3)other.room_rows++;
+                CHECK(!kept.use(other,false,i==4?11000:1300)&&!kept.until);
+            }
+        }
         wrong=tint;wrong.epoch=8;wrong.second=20;CHECK(cache.set_tint(wrong)&&cache.rooms[2].tint.second==86399);
         wrong=tint;wrong.room=3;CHECK(cache.set_tint(wrong)&&!cache.rooms[3].tint.epoch);
         wrong=tint;wrong.epoch=0;CHECK(!cache.set_tint(wrong));

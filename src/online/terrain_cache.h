@@ -155,6 +155,36 @@ struct TerrainRoom {
         return &dict[index[size_t(y)*width+x]];
     }
 };
+// The host pauses terrain delivery during reconnect. Keep only the last
+// validated lighting for drawing until the replacement room tint arrives.
+// Never put old terrain, actors or sequence counters into the new receiver.
+struct RecoveryLighting {
+    TerrainRoom room;
+    drlight::Snapshot grid;
+    drlight::Emitters sources{};
+    uint64_t until=0;
+    uint8_t seat=0;
+    void capture(const Frame& h,const TerrainRoom& prior,const drlight::Snapshot& snap,
+                 const drlight::Emitters& lights,const drlight::LiveActivity& activity,uint64_t now){
+        *this={};
+        if(!h.number||!h.epoch||!prior.complete||prior.width!=h.room_columns||prior.height!=h.room_rows||
+           prior.tint.epoch!=h.epoch||prior.tint.room!=h.room||!drlight::valid(prior.tint))return;
+        room.width=prior.width;room.height=prior.height;room.tint=prior.tint;
+        if(prior.lights.ready)room.lights=prior.lights;
+        if(activity.grid(now)&&snap.head.epoch==h.epoch&&snap.head.room==h.room)grid=snap;
+        if(activity.emitters(now)&&lights.epoch==h.epoch&&lights.room==h.room)sources=lights;
+        seat=h.seat;until=now+10000;
+    }
+    bool use(const Frame& h,bool fresh,uint64_t now){
+        if(!until)return false;
+        if(fresh||now>=until||!h.number||h.epoch!=room.tint.epoch||h.room!=room.tint.room||
+           h.room_columns!=room.width||h.room_rows!=room.height||h.seat!=seat){
+            *this={};return false;
+        }
+        return true;
+    }
+};
+
 struct TerrainCache {
     uint32_t epoch=0;
     size_t tiles=0;
