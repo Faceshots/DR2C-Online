@@ -356,6 +356,12 @@ static void party_number(void *vm){
         int r=op==100?invite_code::overlay():op==101?invite_code::copy(false):op==102?invite_code::copy(true):invite_code::join();
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
+#ifdef DRTC_ROAD_BENCH
+    if(op==105&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_VM_TRACE")){
+        log_line(arg?"test: saved vehicle present":"test: saved vehicle absent");
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
+#endif
     if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){

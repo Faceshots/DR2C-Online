@@ -39,6 +39,43 @@ def compile_local_access(recipe):
             raise ValueError("Conflicting local variable compiler edits")
 
 
+def defer_vehicle_loss(recipe):
+    # The stock word opens a second choice and immediately clears the car.
+    # In co-op only the confirmed departure may schedule a lost vehicle.
+    key = 'deathforth/mission-events.df'
+    stock = """: walk-lose-car-end-mission
+\twalk-try-end-mission
+\t0 vehicle.which! // Put here so the car is gone by the time it goes to this screen
+\troad{ ' car-lost stack-road-action }
+;"""
+    replacement = """: dr-forfeit-car
+ 0 vehicle.which!
+ road{ ' car-lost stack-road-action }
+;
+: dr-walk-and-abandon end-mission dr-forfeit-car ;
+: walk-lose-car-end-mission
+ 0 10 dr-party-action 1 <> if
+  walk-try-end-mission dr-forfeit-car exit
+ then
+ ZOMBOTOWN if dr-walk-and-abandon exit then
+ absentees dup not if 2drop dr-walk-and-abandon exit then
+ cyoa-start
+ "OH NO!" cyoa-title!
+ 1 > if " are" else " is" then
+ " not here, and will be left behind." $cat $cat cyoa-text!
+ cyoa-add-choice "Stay and find them." cyoa-choice-text!
+ cyoa-add-choice "Just GO!" cyoa-choice-text!
+ ' dr-walk-and-abandon cyoa-choice-handler!
+;"""
+    change = {'old': stock, 'new': replacement}
+    edits = recipe['patches'].setdefault(key, [])
+    conflicts = [item for item in edits if item['old'] == stock]
+    if not conflicts:
+        edits.append(change)
+    elif conflicts != [change]:
+        raise ValueError("Conflicting map edge vehicle edits")
+
+
 def confirm_car_departure(recipe):
     # Walk exits already call walk-try-end-mission. The car bypasses it.
     # Keep the actual driveout transition and the stock offline path.
@@ -186,6 +223,7 @@ def main():
         recipe = json.loads(recipe_path.read_bytes())
         compile_local_access(recipe)
         confirm_car_departure(recipe)
+        defer_vehicle_loss(recipe)
         for name in ("online.df", "party.df"):
             script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")
             recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")
