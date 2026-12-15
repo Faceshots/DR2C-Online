@@ -4,7 +4,7 @@
 
 namespace drexit {
 // Shared by the roadside layer, fallback button renderer and fixed hit area.
-constexpr float sign_scale = 1.75f;
+constexpr float sign_scale = 1.4f;
 constexpr float board_offset = 5.f * sign_scale;
 constexpr float hover_scale = 1.07f;
 constexpr float hover_lift = 1.5f;

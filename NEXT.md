@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 | title EXIT size adjustment
+
+Final sign scale 1.4, down 20% from 1.75. Kept the raised placement and right margin. The board hit area scales with the sprite. Both isolated copies loaded the new test DLL. All 42 captured frames retained the full EXIT lettering. Production output is staged in build/menu-release-20. Earlier size notes below describe the prior version.
+
 ## Protocol 78 | larger title EXIT and reconnect vote evidence
 
 The title sign uses 1.75 scale instead of 1.25. The eight-unit right gutter stays fixed. The sign sits ten road units higher so the tallest bushes leave its lettering visible. The fallback draw path and normal layer share the scale, center offset and hover settings. The stationary click target covers the board. No wire changes.
