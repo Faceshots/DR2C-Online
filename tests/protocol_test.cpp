@@ -4503,6 +4503,28 @@ int main(int argc,char **argv){
         }
         Open o{5,3,Timed,15,1,7,"Vote"};
         {
+            HeldPanel held{};held.prior=o;held.image.id=o.id;
+            strcpy(held.text,"Leave?");strcpy(held.choices[0],"Stay");
+            char names[8][80]={"Stay"};
+            auto next=o;next.seconds=3;
+            CHECK(held.matches(next,held.image,"Leave?",names));
+            CHECK(!held.matches(next,held.image,"New?",names));
+            auto icon=held.image;icon.hint=1;
+            CHECK(!held.matches(next,icon,"Leave?",names));
+            names[0][0]='X';CHECK(!held.matches(next,held.image,"Leave?",names));names[0][0]='S';
+            for(int j=0;j<7;j++){
+                next=o;
+                switch(j){
+                    case 0:next.id++;break;case 1:next.count=9;break;
+                    case 2:next.members=1;break;case 3:next.title[0]='X';break;
+                    case 4:next.mode=Host;break;case 5:next.lines++;break;
+                    case 6:next.count=2;break;
+                }
+                CHECK(!held.matches(next,held.image,"Leave?",names));
+            }
+            held.prior.id=0;CHECK(!held.matches(o,held.image,"Leave?",names));
+        }
+        {
             Ballot b{};b.id=5;b.count=3;b.members=7;b.mode=Timed;b.deadline=18000;
             auto state=snapshot(b,4000);CHECK(valid_marks(state,o)&&state.left_ms==14000);
             Deadline d;d.sync(state,2000,160);CHECK(d.end==15920);

@@ -22,13 +22,15 @@ static void draw(){
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
         return;
     }
-    mission::set_position(20*scale,24*scale,scale);
+    // Leave the first line of the modal clear, including at 2x UI scale.
+    const float top=eventvote::modal()?6.f:24.f;
+    mission::set_position(20*scale,top*scale,scale);
     if((GetTickCount64()/450)%2)FN(0x409d20,void,float,float,float,float)(1,.2f,.2f,1);
     FN(0x474b80,void,const char*,int)("GAME PAUSED",0);
     char line[96];auto elapsed=(GetTickCount64()-hold_since)/1000;
     if(hold_limit)snprintf(line,sizeof(line),"Reconnect: %u s   Esc: Skip wait",elapsed<unsigned(hold_limit)?unsigned(hold_limit-elapsed):0);
     else strcpy(line,"Waiting for reconnect   Esc: Skip wait");
-    mission::set_position(20*scale,37*scale,scale);
+    mission::set_position(20*scale,(top+13)*scale,scale);
     FN(0x474b80,void,const char*,int)(line,0);
     memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
 }
@@ -96,6 +98,7 @@ static void begin_hold(){
     recovery::freeze();
 }
 static void end_hold(){
+    if(!hosting&&eventvote::held_panel.prior.id)eventvote::end_linger();
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
     if(hold_since&&!hosting)eventvote::vote_deadline.resume(hold_since,GetTickCount64());
     if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;

@@ -192,7 +192,7 @@ static void seat_tick();
 
 static void vote_tick();
 static bool vote_receive(Peer &,const drnet::Packet &);
-static void vote_reset();
+static void vote_reset(bool returning=false);
 static void dismiss_local_panel();
 static bool vote_showing();
 namespace eventvote { static bool modal(); }
@@ -798,7 +798,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(valid&&packet.type==Type::Ready&&host_missing){
                 // Ready authenticates the transport. Keep the original hold
                 // through Run, the restored scene and the ordered barrier.
-                verify_returning_run=true;vote_reset();mission_reset(true);host_missing=false;
+                verify_returning_run=true;vote_reset(true);mission_reset(true);host_missing=false;
             }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
