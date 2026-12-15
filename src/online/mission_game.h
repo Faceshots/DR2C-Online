@@ -547,6 +547,31 @@ static bool get_in_car(int seat,uint8_t *t){
 // Tests only. DRTC_TEST_GUEST_DROPS="script|script|...": every 8 s in a mission, the host runs the next
 // script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
+#ifdef DRTC_ROAD_BENCH
+static uint32_t walk_epoch,entry_epoch;
+static float entry_x;
+static uint64_t walk_started;
+static bool test_walk_exit(){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_HOST_WALK_EXIT");
+    return enabled;
+}
+static void test_trunk(){
+    static uint32_t recorded;
+    static int snapshots;
+    if(!epoch||recorded==epoch||snapshots>=2||!survivor[0]||!alive_on_team(character[0])||
+       !getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_TRUNK_TRACE")||vote_showing())return;
+    recorded=epoch;
+    if(test_walk_exit()&&survivor[0][4]==1){
+        entry_epoch=epoch;
+        entry_x=*(float*)(survivor[0]+0x2c);
+    }
+    // Only team and trunk rows. Never call dumpgame (it changes the event timer).
+    eval_local(++snapshots==1?
+        "filesave{ save-start dumpteam dumploot dumpweapons strbuf@ \"qa-trunk-before.txt\" $swrite save-end }":
+        "filesave{ save-start dumpteam dumploot dumpweapons strbuf@ \"qa-trunk-after.txt\" $swrite save-end }");
+    log_line(snapshots==1?"test: trunk before":"test: trunk after");
+}
+#endif
 static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl&&seat>=1&&seat<4){
         static int last_room[4]={-1,-1,-1,-1};
@@ -578,6 +603,11 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
                 prompted=true;
                 as_player(t,"\"QA-P2\" player .character@ .name!");
                 log_line("test: indoor split P1 in first room and P2 away");
+                if(test_walk_exit()){
+                    walk_epoch=epoch;walk_started=GetTickCount64();
+                    log_line("test: walk to exit armed");
+                    return;
+                }
                 const char *choice=split==road_bench::SplitExit::Sewer?"cyoa{ cyoa-exit-ladder }":
                     split==road_bench::SplitExit::Garage?"map{ roomgen{ cyoa{ leaveonfoot } } }":
                     "mission{ cyoa-leave-location }";
@@ -680,7 +710,26 @@ static uint8_t *dialogue_target(uint8_t *hero){
 }
 static void read_human_input(uint8_t *t){
     int seat=active&&hosting?seat_of(t):-1;
-    if(seat<1||!seats[seat].id){FN(0x45ea80,void,uint8_t*)(t);return;}
+    if(seat<1||!seats[seat].id){
+        FN(0x45ea80,void,uint8_t*)(t);
+#ifdef DRTC_ROAD_BENCH
+        if(seat==0&&walk_epoch&&walk_epoch==epoch&&entry_epoch==epoch&&test_walk_exit()){
+            const auto elapsed=GetTickCount64()-walk_started;
+            if(vote_showing()||t[4]!=1||elapsed>=4000)walk_epoch=0;
+            else{
+                // Track the entry column even when crowd contact displaced P1.
+                // Steer through the same movement fields without changing position.
+                const float dx=entry_x-*(float*)(t+0x2c);
+                const float x=std::abs(dx)>4.f?(dx>0.f?1.f:-1.f):0.f;
+                const float y=x==0.f?1.f:0.f;
+                *(float*)(t+0x16c)=x;*(float*)(t+0x170)=y;
+                *(float*)(t+0x158)=FN(0x41d4e0,float,float,float)(x,y);
+                *(uint32_t*)(t+0x260)=elapsed%450<100?4:0;
+            }
+        }
+#endif
+        return;
+    }
     // Human input can take the follower-AI branch even inside a player
     // update. Supply the same bounded intent fields consumed by human_update.
     auto &p=peers[seat-1];Input v{};
@@ -4023,6 +4072,9 @@ static void test_door_walk(const Scene &s,Input &v){
     if(s.header.room!=start_room){
         if(!crossed_at){crossed_at=now;++crossings;char l[80];snprintf(l,sizeof(l),"test: door walk crossing %u into room %d",crossings,s.header.room);log_line(l);}
         static const auto dwell=getenv("DRTC_TEST_RAPID_RETURN")?150u:400u;
+#ifdef DRTC_ROAD_BENCH
+        if(test_walk_exit()){v.x=v.y=0;v.buttons=0;return;}
+#endif
         if(now-crossed_at<dwell){v.x=v.y=0;return;} // a moment in the new room, then straight back
         start_room=s.header.room;crossed_at=0;
     }
@@ -6758,7 +6810,7 @@ static void mission_tick(){
         if(!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing())
             departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
 #ifdef DRTC_ROAD_BENCH
-        if(!frozen)bench_host_drive();
+        if(!frozen){bench_host_drive();test_trunk();}
 #endif
         if(!frozen){capture_car_wheels();host_anim_log();}
         if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
