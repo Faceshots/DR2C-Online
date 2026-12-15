@@ -21,6 +21,13 @@ struct RenderPose {
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
     uint32_t prop_left=0,prop_right=0;
     float prop_alpha=0;
+#ifdef DRTC_ROAD_BENCH
+    uint8_t phase_source=0;
+    uint8_t gap_left=0,gap_right=0;
+    uint8_t windup_span=0,windup_end=0,windup_offset=0;
+    uint16_t windup_ms=0;
+    bool windup_sparse=false;
+#endif
 };
 // PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
 struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; WeaponPose wield{}; PlayerAction action{}; };
@@ -417,6 +424,61 @@ struct RemoteInterpolation {
         if(a.phase!=b.phase+span||b.phase==1)return 0;
         return uint8_t(a.phase-dt);
     }
+    // Resolve a missing attack sample only between poses of this actor.
+    // An exact committed scene takes precedence over any inferred phase.
+    static uint8_t gap_phase(const Pose &a,const Pose &b,uint32_t tick,uint32_t scene_tick,unsigned scene_value){
+        if(tick==scene_tick&&scene_value<=60)return attack_phase(int(scene_value));
+        // Hit pause can hold a countdown while the body continues to move.
+        // Do not run the guest clock through two matching active samples.
+        // Only bridge the interior of the same short interval as the feet.
+        const unsigned span=b.tick-a.tick,dt=tick-a.tick;
+        if(a.phase>1&&a.phase<=61&&a.phase==b.phase&&dt&&dt<span&&span<=6&&
+           b.at>a.at&&b.at-a.at<=100)return a.phase;
+        if(b.tick-a.tick!=2||tick-a.tick!=1||b.at<=a.at||b.at-a.at>50)return 0;
+        // A dropped tick can hide the start of a swing, the transition
+        // from 31 to 60 on a restart, or the first tick at rest. Keep
+        // ambiguous endings (in particular 2 to 0) on the usual clock.
+        if(a.phase==attack_phase(32)&&b.phase==attack_phase(60))return attack_phase(31);
+        if(a.phase==attack_phase(31)&&b.phase==attack_phase(59))return attack_phase(60);
+        if(a.phase==attack_phase(1)&&(b.phase==attack_phase(0)||b.phase==attack_phase(59)))
+            return attack_phase(0);
+        if(a.phase==attack_phase(0)&&b.phase==attack_phase(58))return attack_phase(59);
+        if(a.phase==attack_phase(59)&&b.phase==attack_phase(20))return attack_phase(58);
+        return 0;
+    }
+    // A partial countdown alone cannot locate the end of a hold. Require
+    // the preceding held pose and a following uninterrupted countdown in
+    // the same actor history. Never delay rendering to wait for either.
+    static uint8_t release_phase(const Pose &prev,const Pose &a,const Pose &b,const Pose &next,uint32_t tick){
+        auto close=[](const Pose &l,const Pose &r){
+            const unsigned dt=r.tick-l.tick;
+            return dt&&dt<=6&&r.at>l.at&&r.at-l.at<=100;
+        };
+        if(!close(prev,a)||!close(a,b)||!close(b,next))return 0;
+        const unsigned dt=tick-a.tick,span=b.tick-a.tick;
+        if(!dt||dt>=span||a.phase>61||prev.phase!=a.phase||next.phase<=1||
+           b.phase!=next.phase+(next.tick-b.tick)||a.phase<=b.phase||
+           a.phase>=b.phase+span)return 0;
+        return uint8_t(std::min(unsigned(a.phase),unsigned(b.phase)+(b.tick-tick)));
+    }
+    // An unchanged zombie drops out of the motion stream until its
+    // attack starts. A bounded idle-to-windup interval can still contain
+    // known countdown steps. Native attacks can begin at either 59 or 60,
+    // so never backfill 60 or an earlier idle from a later countdown.
+    static bool windup_pair(const Pose &a,const Pose &b){
+        const unsigned span=b.tick-a.tick;
+        const uint64_t ms=b.at-a.at;
+        return a.phase==attack_phase(0)&&b.phase>=attack_phase(54)&&b.phase<=attack_phase(60)&&
+            span>=2&&span<=12&&b.at>a.at&&ms>=10*span&&ms<=25*span&&ms<=210&&
+            unsigned(b.phase-1)+span>=60;
+    }
+    static uint8_t windup_phase(const Pose &a,const Pose &b,uint32_t tick){
+        if(!windup_pair(a,b)||tick-a.tick>b.tick-a.tick)return 0;
+        if(tick==a.tick)return a.phase;
+        if(tick==b.tick)return b.phase;
+        const unsigned value=unsigned(b.phase-1)+(b.tick-tick);
+        return value<60?attack_phase(value):0;
+    }
     struct PoseSpan { const Pose &from,&to; float alpha; };
     static PoseSpan poses_at(const Entry &e,uint64_t at){
         const Pose &first=e.poses[0],&last=e.poses[e.count-1];
@@ -439,9 +501,10 @@ struct RemoteInterpolation {
     Actor draw(const Actor &raw,const Scene &scene,bool enabled,uint64_t now,RenderPose *render=nullptr){
         if(!enabled){if(last_frame)reset();return raw;}
         commit(scene,now);last_now=now;
-        return sample(raw,now,current_delay_ms(now),render);
+        return sample(raw,now,current_delay_ms(now),render,&scene.header);
     }
-    Actor sample(const Actor &raw,uint64_t now,uint64_t delay,RenderPose *render=nullptr)const{
+    Actor sample(const Actor &raw,uint64_t now,uint64_t delay,RenderPose *render=nullptr,
+                 const Frame *committed=nullptr)const{
         if(raw.kind==1||!raw.id||raw.id>Capacity)return raw;
         const auto &e=entries[raw.id];
         if(!e.count||e.generation!=raw.generation||e.room!=raw.room||e.kind!=raw.kind)return raw;
@@ -499,11 +562,39 @@ struct RemoteInterpolation {
         if(render&&raw.kind==3&&raw.carrier){
             render->prop_left=a.tick;render->prop_right=b.tick;render->prop_alpha=alpha;
         }
-        if(render&&raw.kind==2&&span<=6&&b.at-a.at<=100&&
-           render_at<=b.at+35&&render_at+100>=a.at){
+        if(!render||raw.kind!=2)return shown;
+        const bool ordinary=span<=6&&b.at-a.at<=100&&render_at<=b.at+35&&render_at+100>=a.at;
+        const bool windup=windup_pair(a,b);
+        if(ordinary||windup){
             render->pose_tick=a.tick+uint32_t(std::lround(alpha*span));
             render->phase=phase_at(a,b,render->pose_tick);
-            render->tick_valid=true;
+            if(!render->phase&&committed&&committed->epoch==epoch&&committed->room==room&&committed->number==last_frame){
+                render->phase=gap_phase(a,b,render->pose_tick,committed->tick,raw.weapon);
+#ifdef DRTC_ROAD_BENCH
+                if(render->phase)render->phase_source=committed->tick==render->pose_tick?1:a.phase==b.phase?3:2;
+                if(span==2&&render->pose_tick==a.tick+1&&a.phase&&b.phase){
+                    render->gap_left=a.phase;render->gap_right=b.phase;
+                }
+#endif
+            }
+            if(!render->phase&&ordinary&&span>=2&& &a!=e.poses&& &b+1<e.poses+e.count){
+                render->phase=release_phase(*(&a-1),a,b,*(&b+1),render->pose_tick);
+#ifdef DRTC_ROAD_BENCH
+                if(render->phase)render->phase_source=4;
+#endif
+            }
+            if(windup){
+#ifdef DRTC_ROAD_BENCH
+                render->windup_span=uint8_t(span);
+                render->windup_offset=uint8_t(render->pose_tick-a.tick);
+                render->windup_ms=uint16_t(b.at-a.at);
+                render->windup_end=b.phase-1;
+                render->windup_sparse=!ordinary;
+#endif
+                if(!render->phase)render->phase=windup_phase(a,b,render->pose_tick);
+            }
+            // Preserve the previous fallback on uncertain wide gaps.
+            render->tick_valid=ordinary||render->phase!=0;
         }
         return shown;
     }

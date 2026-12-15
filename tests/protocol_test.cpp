@@ -2604,6 +2604,159 @@ int main(int argc,char **argv){
         CHECK(RemoteInterpolation::phase_at(a,b,0)==39);
         b.phase=21;CHECK(!RemoteInterpolation::phase_at(a,b,0));
         CHECK(RemoteInterpolation::phase_at(a,b,1)==21);
+        // P77 100 ms jitter trace. A reliable sample of the drawn tick
+        // overrides a late cut, including a confirmed return to idle.
+        a.tick=3521;b.tick=3523;a.at=500;b.at=533;
+        a.phase=attack_phase(40);b.phase=attack_phase(19);
+        CHECK(!RemoteInterpolation::phase_at(a,b,3522));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,20)==attack_phase(20));
+        CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3523,19));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,0)==attack_phase(0));
+        a.phase=attack_phase(0);b.phase=attack_phase(58);
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3521,0)==attack_phase(59));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,60)==attack_phase(60));
+        a.phase=attack_phase(59);b.phase=attack_phase(20);
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3523,20)==attack_phase(58));
+        // A restart is a new countdown. The previous swing's last pose
+        // and the first of the next one must each be shown on their tick.
+        {
+            auto bridge=[&](int left,int right,uint32_t scene=3523,unsigned value=0){
+                auto first=a,last=b;first.phase=attack_phase(left);last.phase=attack_phase(right);
+                return RemoteInterpolation::gap_phase(first,last,3522,scene,value);
+            };
+            CHECK(bridge(32,60)==attack_phase(31));
+            CHECK(bridge(31,59)==attack_phase(60));
+            CHECK(bridge(1,0)==attack_phase(0));
+            CHECK(bridge(1,59)==attack_phase(0));
+            CHECK(bridge(1,59,3522,60)==attack_phase(60));
+            CHECK(!bridge(1,60)&&!bridge(2,59));
+            CHECK(bridge(31,59,3522,0)==attack_phase(0)); // reliable scene wins
+            CHECK(bridge(1,0,3522,5)==attack_phase(5));
+            CHECK(!bridge(2,0)&&!bridge(0,59)&&!bridge(32,59)&&!bridge(31,60));
+            CHECK(!bridge(9,0)&&!bridge(4,0));
+            b.at=551;CHECK(!bridge(32,60)&&!bridge(31,59)&&!bridge(1,0));
+            b.at=500;CHECK(!bridge(31,59));
+            b.at=533;
+        }
+        b.at=580;CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3523,20));
+        b.at=533;b.tick=3524;CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3524,20));
+        a.tick=0xffffffffu;b.tick=1;
+        CHECK(RemoteInterpolation::gap_phase(a,b,0,1,20)==attack_phase(58));
+        CHECK(!RemoteInterpolation::gap_phase(a,b,2,1,20));
+        {
+            static RemoteInterpolation gap_clock;
+            static Scene exact;
+            exact.header.epoch=1;exact.header.number=2;exact.header.room=1;exact.header.tick=3522;
+            exact.header.count=1;
+            Actor &z=exact.actors[0];z.id=9;z.kind=2;z.room=1;z.generation=7;z.weapon=20;
+            gap_clock.commit(exact,500);
+            auto &entry=gap_clock.entries[9];
+            entry.count=2;a.tick=3521;b.tick=3523;
+            a.phase=attack_phase(40);b.phase=attack_phase(19);
+            entry.poses[0]=a;entry.poses[1]=b;
+            RenderPose pose{};
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.pose_tick==3522&&pose.phase==attack_phase(20));
+            // Host Rest Stop trace: countdown 6 stayed fixed on ticks
+            // 567 through 582. The guest's free clock fell as far as 0.
+            a.tick=570;b.tick=573;a.at=500;b.at=550;
+            a.phase=b.phase=attack_phase(6);
+            entry.poses[0]=a;entry.poses[1]=b;
+            gap_clock.sample(z,567,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.pose_tick==572&&pose.phase==attack_phase(6));
+            exact.header.tick=572;z.weapon=4;
+            gap_clock.sample(z,567,34,&pose,&exact.header);
+            CHECK(pose.phase==attack_phase(4));
+            exact.header.tick=3522;z.weapon=20;
+            for(unsigned span=2;span<=6;++span){
+                a.tick=0xfffffffeu;b.tick=a.tick+span;b.at=500+span*16;
+                for(unsigned offset=1;offset<span;++offset){
+                    auto held=[&]{return RemoteInterpolation::gap_phase(a,b,a.tick+offset,b.tick,0);};
+                    CHECK(held()==attack_phase(6));
+                    b.phase=attack_phase(5);CHECK(!held());b.phase=a.phase;
+                    b.at=500;CHECK(!held());
+                    b.at=601;CHECK(!held());b.at=500+span*16;
+                }
+            }
+            // The countdown is held through 859, then falls again.
+            RemoteInterpolation::Pose prev{},next{};
+            auto set=[](auto &p,unsigned tick,int phase){
+                p.tick=tick;p.at=tick*16;p.phase=attack_phase(phase);
+            };
+            set(prev,853,13);set(a,856,13);set(b,860,12);set(next,861,11);
+            auto release=[&]{return RemoteInterpolation::release_phase(prev,a,b,next,858);};
+            CHECK(release()==attack_phase(13));
+            set(next,861,12);CHECK(!release());
+            set(next,861,0);CHECK(!release());
+            set(next,861,11);set(prev,853,14);CHECK(!release());
+            set(prev,853,13);next.at=b.at+101;CHECK(!release());
+            set(next,861,11);set(b,860,10);set(next,861,9);
+            CHECK(release()==attack_phase(12));
+            entry.count=4;entry.poses[0]=prev;entry.poses[1]=a;entry.poses[2]=b;entry.poses[3]=next;
+            gap_clock.sample(z,858*16+34,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.phase==attack_phase(12));
+            exact.header.tick=858;z.weapon=8;
+            gap_clock.sample(z,858*16+34,34,&pose,&exact.header);
+            CHECK(pose.phase==attack_phase(8));
+            exact.header.tick=3522;z.weapon=20;
+            entry.count=2;
+            a.at=500;b.at=580;a.phase=b.phase=attack_phase(6);
+            a.tick=570;b.tick=577;
+            CHECK(!RemoteInterpolation::gap_phase(a,b,572,577,6));
+            b.tick=573;
+            CHECK(!RemoteInterpolation::gap_phase(a,b,574,573,6));
+            a.phase=b.phase=0;CHECK(!RemoteInterpolation::gap_phase(a,b,572,573,0));
+            a.phase=b.phase=62;CHECK(!RemoteInterpolation::gap_phase(a,b,572,573,0));
+            a.tick=3521;b.tick=3523;a.at=500;b.at=533;
+            a.phase=attack_phase(40);b.phase=attack_phase(19);
+            entry.poses[0]=a;entry.poses[1]=b;
+            ++exact.header.number;
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&!pose.phase);
+            ++z.generation;pose={};
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(!pose.tick_valid);
+        }
+        {
+            // A stationary zombie wakes up after a sparse motion interval.
+            RemoteInterpolation::Pose idle{},wind{};
+            idle.at=1000;idle.tick=905;idle.phase=attack_phase(0);
+            wind.at=1133;wind.tick=913;wind.phase=attack_phase(58);
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,912)==attack_phase(59));
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,913)==attack_phase(58));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,911));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,914));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,904));
+            static RemoteInterpolation sparse;
+            static Scene scene;
+            scene.header.epoch=4;scene.header.number=7;scene.header.room=1;scene.header.tick=913;
+            scene.header.count=1;
+            Actor &z=scene.actors[0];z.id=13;z.kind=2;z.room=1;z.generation=1;z.weapon=58;
+            sparse.commit(scene,1133);
+            auto &e=sparse.entries[13];e.count=2;e.poses[0]=idle;e.poses[1]=wind;
+            RenderPose r{};
+            sparse.sample(z,1150,34,&r,&scene.header);
+            CHECK(r.tick_valid&&r.pose_tick==912&&r.phase==attack_phase(59));
+            r={};sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(!r.tick_valid&&!r.phase);
+            scene.header.tick=911;z.weapon=0;r={};
+            sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(0));
+            z.weapon=60;r={};sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(60));
+            scene.header.tick=912;z.weapon=20;r={};
+            sparse.sample(z,1150,34,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(20));
+            wind.at=1201;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.at=1079;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.at=1133;wind.tick=918;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.tick=913;wind.phase=attack_phase(53);CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.phase=attack_phase(58);idle.phase=attack_phase(1);
+            CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            idle.phase=attack_phase(0);idle.tick=0xfffffffbu;wind.tick=3;
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,2)==attack_phase(59));
+            wind.at=900;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+        }
         static RemoteInterpolation cadence{};
         cadence.timestamp(1,1000);cadence.timestamp(2,1060);
         CHECK(cadence.reserve>0&&cadence.reserve<=16);

@@ -5408,8 +5408,20 @@ static void render(){
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
                         const int old=c.arrival_attack.value(drawn_ms);
+                        if(body.windup_span){
+                            auto *log=animlog::open(save_dir);
+                            animlog::event(log,now_us,"z-window",a.id,int(body.pose_tick),int(a.generation));
+                            animlog::event(log,now_us,"z-range",body.windup_span,body.windup_offset,body.windup_ms);
+                            const int before=body.windup_sparse?timed:body.phase_source?attack:estimated;
+                            animlog::event(log,now_us,"z-onset",body.windup_end,before,attack);
+                        }
                         if(can_track)animlog::event(animlog::open(save_dir),monotonic_us(),"z-tick",
                             a.id,int(body.pose_tick),int(a.generation));
+                        if(can_track&&body.gap_left)animlog::event(animlog::open(save_dir),monotonic_us(),
+                            "z-pair",int(body.gap_left)-1,int(body.gap_right)-1,int(body.phase_source));
+                        if(can_track&&body.phase_source)animlog::event(animlog::open(save_dir),monotonic_us(),
+                            body.phase_source==4?"z-release":body.phase_source==3?"z-hold":"z-gap",
+                            body.phase_source,estimated,attack);
                         if(estimated||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,estimated,attack);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }

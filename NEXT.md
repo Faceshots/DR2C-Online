@@ -1,5 +1,10 @@
 # Where we left off
 
+## P78 zombie timing under sparse updates
+
+- C4 recorded 80 active samples beyond one tick, 69 around the start of an attack, plus 93 trailing active poses on idle ticks. Reapply only bounded zombie pose rules from 6bae370, d184196, d243f13, b557343 and cdae042 with their tests and markers. Do not change motion buffering, transport or player input.
+- Validate against the committed tick and neighboring poses. Preserve ambiguity when no samples support a phase. The 85 second indoor diagnostic had 6,757 exact of 6,758 active poses. The remaining one was within one tick. Different scenes are independent evidence.
+
 ## P78 final death camera, local candidate
 
 - A2 guest camera missed 61 frames before the fade. Keep the last associated dead survivor visible for at most 64 simulation ticks after the team dies. Never refresh the deadline from a dead body. Reject a changed epoch, identity, generation, room outside the map range, or a living party.
