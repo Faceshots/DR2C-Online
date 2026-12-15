@@ -52,6 +52,55 @@ class EnduranceTests(unittest.TestCase):
             path.write_text('RISKY CODE private\n'+'  <0>: private\n'*50)
             self.assertEqual(e.script_context(root), dict(line=None, context='unknown', trace_depth=32))
 
+    def test_script_failure_inventory_retains_both_versions(self):
+        import shutil
+        import subprocess
+        shell = shutil.which('pwsh') or shutil.which('powershell')
+        if not shell:
+            self.skipTest('PowerShell unavailable')
+        launcher = Path(__file__).resolve().parents[1]/'tests/two_copies.ps1'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            game = root/'profile_1/game/deathforth'
+            game.mkdir(parents=True)
+            (game/'locals.df').write_text('first')
+            (root/'profile_1/private.log').write_text('raw trace')
+            probe = root/'fixture.ps1'
+            probe.write_text(r"""
+param($Root,$Launcher)
+$ErrorActionPreference='Stop'
+$Players=1
+$RunMarker='probe'
+$ast=[Management.Automation.Language.Parser]::ParseFile($Launcher,[ref]$null,[ref]$null)
+foreach ($item in $ast.FindAll({param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){
+    if ($item.Name -in 'Get-SeatFileDigest','Write-SeatInventory','Save-SeatFailure') {
+        . ([scriptblock]::Create($item.Extent.Text))
+    }
+}
+Write-SeatInventory 'start'
+Set-Content -LiteralPath (Join-Path $Root 'profile_1/game/deathforth/locals.df') -Value 'second'
+Save-SeatFailure 'probe'
+Save-SeatFailure 'duplicate'
+""")
+            cmd=[shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']
+            result=subprocess.run(cmd+[str(probe),str(root),str(launcher)],capture_output=True,timeout=20)
+            self.assertEqual(result.returncode,0,result.stderr)
+            hashes=[]
+            for phase in ('start','failure'):
+                with (root/f'seat-{phase}-probe.csv').open(encoding='utf-8-sig') as stream:
+                    row,=csv.DictReader(stream)
+                    self.assertNotIn(str(root),row['file'])
+                    self.assertNotEqual(row['sha256'],'unreadable')
+                    hashes.append(row['sha256'])
+            self.assertNotEqual(*hashes)
+            self.assertTrue((root/'preserve-failure.txt').read_text().startswith('probe '))
+            index=(root/'failure-files.csv').read_text(encoding='utf-8-sig')
+            self.assertIn('private.log',index)
+            self.assertNotIn('raw trace',index)
+            result=subprocess.run(cmd+[str(launcher),'-Root',str(root)],capture_output=True,timeout=15)
+            self.assertIn(b'Preserved failure marker',result.stderr)
+            self.assertEqual((root/'profile_1/private.log').read_text(),'raw trace')
+
     def test_isolated_launcher_stops_on_native_errors_before_game_preparation(self):
         import shutil
         import subprocess

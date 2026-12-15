@@ -51,13 +51,51 @@ function Test-SeatScriptFailure([string]$seatRoot) {
     }
     return $false
 }
+# Retain a private, local record of every isolated seat. A failed root must
+# never enter the launcher's profile cleanup path, even with fewer players.
+function Write-SeatInventory([string]$phase) {
+    $outPath = Join-Path $Root "seat-$phase-$RunMarker.csv"
+    $rows = foreach ($n in 1..$Players) {
+        $gameDir = Join-Path $Root "profile_$n\game"
+        if (-not (Test-Path -LiteralPath $gameDir)) { continue }
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $gameDir 'deathforth') -Recurse -File -Filter '*.df')
+        $files += @(Get-ChildItem -LiteralPath $gameDir -File | Where-Object { $_.Extension -in '.dll','.exe' })
+        foreach ($file in $files) {
+            $digest = try { Get-SeatFileDigest $file.FullName } catch { 'unreadable' }
+            [pscustomobject]@{ seat=$n; file=$file.FullName.Substring($gameDir.Length+1)
+                bytes=$file.Length; modified=$file.LastWriteTimeUtc.Ticks; sha256=$digest }
+        }
+    }
+    $rows | Export-Csv -LiteralPath $outPath -Encoding UTF8 -NoTypeInformation
+}
+function Save-SeatFailure([string]$phase) {
+    $marker = Join-Path $Root 'preserve-failure.txt'
+    if (Test-Path -LiteralPath $marker) { return }
+    # Write this first so even a partial forensic export cannot be recycled.
+    [IO.File]::WriteAllText($marker, "$phase $RunMarker " + [DateTime]::UtcNow.ToString('o'))
+    Write-SeatInventory 'failure'
+    # Entire game trees, native logs, saves and any frames stay in place.
+    # Index their original contents with relative paths only.
+    $base = (Get-Item -LiteralPath $Root).FullName
+    Get-ChildItem -LiteralPath $base -Recurse -File | Where-Object {
+        $_.FullName -notlike '*\game\*' -and $_.Name -ne 'two-copies.lock'
+    } | ForEach-Object {
+        $hash = try { Get-SeatFileDigest $_.FullName } catch { 'unreadable' }
+        [pscustomobject]@{ file=$_.FullName.Substring($base.Length+1); bytes=$_.Length; sha256=$hash }
+    } | Export-Csv -LiteralPath (Join-Path $base 'failure-files.csv') -Encoding UTF8 -NoTypeInformation
+}
+
 # Own the sandbox before touching any cache or profile. Windows releases
 # the exclusive handle even if the test runner itself is interrupted.
 $runLock = [IO.File]::Open((Join-Path $Root 'two-copies.lock'),[IO.FileMode]::OpenOrCreate,
                           [IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+$captureArmed = $false
 try {
+if (Test-Path -LiteralPath (Join-Path $Root 'preserve-failure.txt')) {
+    throw 'Preserved failure marker. Use a new sandbox.'
+}
 if ($IsolateSeats) {
-    for ($n = 1; $n -le [Math]::Min(4, $Players); $n++) {
+    for ($n = 1; $n -le 4; $n++) {
         $prior = Join-Path $Root "profile_$n\.madgarden\DR2C"
         if (Test-SeatScriptFailure $prior) {
             throw "Isolated seat $n has a failure marker. Preserve this sandbox and use a new copy."
@@ -173,6 +211,8 @@ try {
     # dictionary. Check each isolated copy against its prepared game first.
     # Fail closed on any failure. Never recycle a failed profile or retry it.
     if ($IsolateSeats) {
+        $captureArmed = $true
+        Write-SeatInventory 'start'
         foreach ($relative in @('deathforth\boot.df','deathforth\locals.df','deathforth\charmisc.df','deathforth\weapondef.df',
                                 'deathforth\weapondef\Sycamore_workbench.df','deathforth\mods\online.df',
                                 'deathforth\mods\party.df','dr_online.dll','steam_api.dll')) {
@@ -331,6 +371,7 @@ for ($i = $procs.Count - 1; $i -ge 0; $i--) {
         [void]$p.WaitForExit(5000)
     }
 }
+if ($captureArmed -and $testFailures.Count) { Save-SeatFailure 'game' }
 if ($MeasureResources) {
     $metrics | Export-Csv -NoTypeInformation -Encoding ASCII -LiteralPath (Join-Path (Split-Path -Parent $shotPrefix) 'resources.csv')
 }
@@ -343,7 +384,7 @@ if ($shotPrefix) {
         if ($f.BaseName -notmatch '_p(\d+)_t(\d+)$') { continue }
         $img = [System.Drawing.Image]::FromFile($f.FullName)
         try { $img.Save((Join-Path $dir "${leaf}_t$($Matches[2])_p$($Matches[1]).png"), [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }
-        Remove-Item $f.FullName
+        if (-not $testFailures.Count) { Remove-Item -LiteralPath $f.FullName }
     }
 }
 for ($n = 1; $n -le $Players; $n++) {
@@ -366,4 +407,12 @@ if ($FailOnCrash) {
     if ($testFailures.Count) { throw ($testFailures -join [Environment]::NewLine) }
 }
 
+} catch {
+    if ($captureArmed) {
+        foreach ($client in $procs) {
+            if (-not $client.HasExited) { $client.Kill(); [void]$client.WaitForExit(5000) }
+        }
+        Save-SeatFailure 'isolated-test'
+    }
+    throw
 } finally { $runLock.Dispose() }
