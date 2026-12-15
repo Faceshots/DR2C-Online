@@ -200,6 +200,43 @@ def first_script_error(origin):
     return None
 
 
+def script_context(origin):
+    """Describe only the first failure. Never include player data or trace text."""
+    for native in sorted(origin.glob('dr2c_log*.txt')):
+        with native.open(errors='ignore') as stream:
+            for line in stream:
+                if 'ERROR:' not in line and 'RISKY CODE' not in line:
+                    continue
+                match = re.search(r'\bon line (\d{1,7})\b', line)
+                frames = []
+                # A secondary error (often a missing title word) must not
+                # supply the stack for an earlier registration failure.
+                for _ in range(32):
+                    frame = stream.readline(4096)
+                    if not frame or 'ERROR:' in frame or 'RISKY CODE' in frame:
+                        break
+                    if frame.strip() == 'CALL TRACE:':
+                        continue
+                    if ': ' not in frame or not frame.strip().startswith('<'):
+                        break
+                    frames.append(frame.rsplit(': ', 1)[1].strip())
+                nested = 'evaluate' in frames
+                context = 'unknown'
+                if nested:
+                    context = 'evaluation'
+                    for token, kind in (('$get', 'local_read'), ('$set', 'local_write')):
+                        # The native trace names the failing token first,
+                        # then prints the caller before its evaluate frame.
+                        if (token, 'evaluate') in zip(frames, frames[1:]):
+                            context = kind
+                            break
+                elif '$loadfile' in frames:
+                    context = 'file_load'
+                return dict(line=int(match[1]) if match else None, context=context,
+                            trace_depth=len(frames))
+    return None
+
+
 def verified_send_clock(game, seat, expected_sha):
     note = game/f'fake_steam_{seat}.log'
     dll = game/'steam_api.dll'
@@ -252,6 +289,7 @@ def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds, *,
         error = first_script_error(origin)
         if error:
             record.setdefault('script_errors', {})[str(n)] = error
+            record.setdefault('script_contexts', {})[str(n)] = script_context(origin)
         for name in ('online.log', 'anim_log.csv', 'net_telemetry.csv'):
             path = origin/name
             if path.exists():
@@ -805,6 +843,65 @@ def car_road_proof(logs):
     return proof
 
 
+def stop_transition_proof(host, guest):
+    """Two-seat leave-behind control only. Compare the first deployed
+    snapshot across the summary. A later team death is a separate event."""
+    def parse(log):
+        before, after = [], []
+        summary = False
+        roles = {}
+        for line in log.splitlines():
+            if re.match(r'^[0-9]+ test: panel modal 1 title "MISSION SUMMARY"', line):
+                summary = True
+            state = re.match(r'^[0-9]+ test: stop state ', line)
+            if state:
+                fields = line[state.end():].split()
+                if len(fields) != 16 or any(not x.isascii() or not x.isdigit() or len(x) > 10 for x in fields):
+                    return None
+                row = tuple(map(int, fields))
+                if not (0 < row[0] <= 0xffffffff and 0 < row[1] <= 0xffffffff and
+                        row[2] <= 3 and max(row[3:10]) <= 65535 and max(row[10:]) <= 1025):
+                    return None
+                (after if summary else before).append(row)
+            view = re.fullmatch(r'[0-9]+ test: stop view ([0-9]{1,10}) ([0-3]) ([01])', line)
+            if summary and view:
+                roles.setdefault(int(view[1]), (view[2], view[3]))
+        first = next((r for r in before if r[2] == 3), None)
+        if not first:
+            return None
+        # The immediate next mission must have a deployed snapshot. Do
+        # not rescue a missing result with a later mission or a later death.
+        epoch = next((r[0] for r in after if r[0] != first[0]), None)
+        second = next((r for r in after if r[0] == epoch and r[2]), None)
+        if not second:
+            return None
+        return first, second, roles.get(epoch) == ('0', '1')
+
+    a, b = parse(host), parse(guest)
+    if not a or not b:
+        return dict(observed=False)
+    first, second = a[:2]
+    same = first[:3] == b[0][:3] and second[:3] == b[1][:3]
+    if not same:
+        return dict(observed=False, identity_mismatch=True)
+    return dict(observed=True, p2_spectating=b[2], host_only=second[2] == 1,
+                supplies_match=second[3:10] == b[1][3:10],
+                slots_match=first[10:] == b[0][10:] and second[10:] == b[1][10:],
+                p2_had_equipment=any(first[13:]),
+                p2_slots_clear=not any(second[13:] + b[1][13:]))
+
+
+def trip_exit_observed(log):
+    """Require a native exit panel followed by the stop summary on this seat."""
+    opened = False
+    for title in re.findall(r'(?m)^[0-9]+ test: panel modal 1 title "([^"\r\n]+)"', log):
+        if title in ('LEAVING', 'The Way Out'):
+            opened = True
+        elif opened and title == 'MISSION SUMMARY':
+            return True
+    return False
+
+
 def leave_prompts(log):
     # Native text refreshes can report the same modal several times.
     events = re.findall(r'(?m)^([0-9]+) test: panel modal ([01]) title "LEAVING"', log)
@@ -860,6 +957,8 @@ def inspect(folder, result):
                             ('Joined the party', 'joined'), ('test: panel modal 1', 'ballots'),
                             ('test: car menu', 'car_menu'), ('door walk crossing', 'crossings')]:
             counts[key] = log.count(marker)
+        if result['scenario'] == 'trip':
+            counts['trip_exit_observed'] = trip_exit_observed(log)
         if n > 1 and not counts['joined']:
             issues.append('join')
         if any(v for k,v in counts.items() if k.endswith('_duplicate_damage')):
@@ -918,8 +1017,16 @@ def inspect(folder, result):
             return any(s.get(key) for s in seats[1:])
         if kind in ('doors','reversals') and not any_guest('door_confirmations'):
             issues.append('no_crossing')
-        if kind == 'trip' and not all(s['summary_lines'] and s['leaving_lines'] for s in seats):
-            issues.append('no_exit_vote_and_summary')
+        if kind == 'trip':
+            if not all(s['trip_exit_observed'] for s in seats):
+                issues.append('no_exit_vote_and_summary')
+            if len(seats) == 2:
+                host = (folder/'online_p1.log').read_text(errors='replace')
+                if 'test: indoor split P1 in first room and P2 away' in host and 'test: stop state ' in host:
+                    guest = (folder/'online_p2.log').read_text(errors='replace')
+                    proof = result['stop_transition'] = stop_transition_proof(host, guest)
+                    if not all(proof.values()):
+                        issues.append('unverified_stop_transition')
         if kind == 'trader':
             if seats[0].get('dangerous_dialogue'):
                 issues.append('dangerous_camp')
@@ -1229,6 +1336,10 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
             phase = row.get('script_phases', {}).get(seat)
             stage = {'startup': 'startup', 'reload': 'reload'}.get(phase, 'loading')
             lines.append(f'Session {index}, seat {seat} failed during script {stage} ({error}).')
+            info = row.get('script_contexts', {}).get(seat)
+            if info:
+                lines.append(f"First interpreter error at line {info['line'] or 'unknown'} "
+                             f"in {info['context']} with {info['trace_depth']} captured frames.")
         for seat, data in enumerate(row['seats'], 1):
             if data.get('door_rollbacks'):
                 lines.append(f"Session {index}, seat {seat} recorded {data.get('timeouts',0)} door timeouts, "

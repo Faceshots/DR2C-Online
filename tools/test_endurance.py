@@ -11,6 +11,69 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_two_stop_comparison_checks_epoch_and_equipment(self):
+        pre = '1 test: stop state 1 1 3 0 0 100 0 0 0 0 31 0 0 27 0 0\n'
+        cut = '2 test: panel modal 1 title "MISSION SUMMARY"\n'
+        role = '3 test: stop view 2 0 1\n'
+        post = '4 test: stop state 2 1 1 0 8 100 0 0 0 0 31 0 0 0 0 0\n'
+        host = pre + cut + post
+        guest = pre + cut + role + post
+        check = lambda text: e.stop_transition_proof(host, text)
+        self.assertEqual(check(guest), dict(observed=True, host_only=True, supplies_match=True,
+            slots_match=True, p2_had_equipment=True, p2_slots_clear=True, p2_spectating=True))
+        self.assertFalse(check(guest.replace('8 100', '8 99'))['supplies_match'])
+        self.assertFalse(check(guest.replace(role, ''))['p2_spectating'])
+        self.assertFalse(check(guest.replace(role, '3 test: stop view 2 1 0\n' + role))['p2_spectating'])
+        empty = post.replace('state 2 1 1', 'state 2 1 0')
+        later = pre + cut + empty + post.replace('state 2', 'state 3')
+        self.assertFalse(e.stop_transition_proof(later, later)['observed'])
+        changed = check(guest[:-6]+'27 0 0\n')
+        self.assertFalse(changed['slots_match'])
+        self.assertFalse(changed['p2_slots_clear'])
+        for bad in ('', pre+post, guest.replace('state 2', 'state 1'), guest.replace('state 2', 'state 3'),
+                    guest.replace(' 8 ', ' 999999 '), guest.replace(' 8 ', ' abc ')):
+            self.assertFalse(check(bad)['observed'])
+
+    def test_first_trace_context_is_bounded_and_redacted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root/'dr2c_log_sample.txt'
+            self.assertIsNone(e.script_context(root))
+            for word, kind in [('$get', 'local_read'), ('$set', 'local_write')]:
+                path.write_text('ERROR: not found at " private " in INTERPRET on line 1, stack: [ secret ]\n'
+                                'CALL TRACE:\n  <0>: INTERPRET\n  <1>: '+word+'\n  <2>: evaluate\n'
+                                'ERROR: later on line 200\n  <3>: private\n')
+                self.assertEqual(e.script_context(root), dict(line=1, context=kind, trace_depth=3))
+            path.write_text('ERROR: failure on line 1\n  <0>: evaluate\n  <1>: $get\n')
+            self.assertEqual(e.script_context(root)['context'], 'evaluation')
+            path.write_text('ERROR: failure on line 270\nCALL TRACE:\n  <0>: $loadfile\n'
+                            'ERROR: later\n  <1>: evaluate\n  <2>: $get\n')
+            self.assertEqual(e.script_context(root), dict(line=270, context='file_load', trace_depth=1))
+            path.write_text('RISKY CODE private\n'+'  <0>: private\n'*50)
+            self.assertEqual(e.script_context(root), dict(line=None, context='unknown', trace_depth=32))
+
+    def test_isolated_launcher_stops_on_native_errors_before_game_preparation(self):
+        import shutil
+        import subprocess
+        shell = shutil.which('pwsh') or shutil.which('powershell')
+        if not shell:
+            self.skipTest('PowerShell unavailable')
+        launcher = Path(__file__).resolve().parents[1]/'tests/two_copies.ps1'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            profile = root/'profile_1/.madgarden/DR2C'
+            profile.mkdir(parents=True)
+            native = profile/'dr2c_log_test.txt'
+            for marker in ('ERROR: compile only', 'ERROR: INVALID TYPE', 'RISKY CODE', 'ERROR: not found at'):
+                native.write_bytes(b'\xf3'+marker.encode('ascii')+b' private\n')
+                result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                                         'Bypass', '-File', str(launcher), '-Root', str(root), '-IsolateSeats'],
+                                        capture_output=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'failure marker', result.stderr)
+                self.assertNotIn(b'private', result.stdout+result.stderr)
+                self.assertTrue(native.exists())
+
     def test_retained_ballot_does_not_imply_world_recovery(self):
         trace = ('10 test: panel modal 1 title "V" prompt 2 displayed 1\n'
                  '30 test: retained ballot on reconnect\n'
@@ -627,6 +690,17 @@ class EnduranceTests(unittest.TestCase):
                 self.assertFalse(e.recovery_proof(root, 4)['verified'], (name, old))
                 path.write_text(original)
 
+    def test_trip_exit_panels(self):
+        summary = '3 test: panel modal 1 title "MISSION SUMMARY"\n'
+        for title in ('LEAVING', 'The Way Out'):
+            prompt = f'1 test: panel modal 1 title "{title}" choices 2\n'
+            self.assertTrue(e.trip_exit_observed(prompt + summary))
+            for bad in (summary + prompt, prompt, prompt.replace('modal 1', 'modal 0') + summary,
+                        prompt + summary.replace('modal 1', 'modal 0'),
+                        prompt.replace(title, title + ' tutorial') + summary,
+                        'hint: ' + prompt + summary, title + '\n' + summary):
+                self.assertFalse(e.trip_exit_observed(bad), bad)
+
     def test_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -637,6 +711,11 @@ class EnduranceTests(unittest.TestCase):
                 (root/f'online_p{n}.log').write_text('Joined the party\n')
                 (root/f'anim_log_p{n}.csv').write_bytes(b'side\nH,1\n')
             self.assertIn('no_exit_vote_and_summary', check('trip'))
+            for n in [1, 2]:
+                with (root/f'online_p{n}.log').open('a') as log:
+                    log.write('1 test: panel modal 1 title "The Way Out"\n'
+                              '2 test: panel modal 1 title "MISSION SUMMARY"\n')
+                self.assertEqual('no_exit_vote_and_summary' in check('trip'), n == 1)
             self.assertIn('no_crossing', check('reversals'))
             self.assertIn('dialogue_incomplete', check('trader'))
             self.assertIn('no_recovery', check('recovery'))

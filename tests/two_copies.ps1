@@ -39,7 +39,9 @@ function Test-SeatScriptFailure([string]$seatRoot) {
         return $true
     }
     $native = Get-ChildItem -LiteralPath $seatRoot -File -Filter 'dr2c_log*.txt' -ErrorAction SilentlyContinue
-    if ($native | Select-String -SimpleMatch 'ERROR: not found at' -Quiet -ErrorAction SilentlyContinue) {
+    # Match the post-run collector here as well. A type error, a compile-only
+    # word or a native error panel can leave the game running indefinitely.
+    if ($native | Select-String -SimpleMatch -Pattern 'ERROR:','RISKY CODE' -Quiet -ErrorAction SilentlyContinue) {
         return $true
     }
     $addon = Join-Path $seatRoot 'dr-rare-unlocks.log'
