@@ -1509,6 +1509,40 @@ int main(int argc,char **argv){
             rack.pose=PropBlocker|PropNotMelee;rack.upper=uint8_t(-16);encode_hit_box(rack,16.f,8.f);
             CHECK(prop_blocks(rack)&&!has_hit_box(rack));
             MoveParams walk_with_radius=walk;walk_with_radius.radius=6.f;
+            {
+                OwnPrediction p{};p.valid=true;p.params=walk_with_radius;
+                p.epoch=furniture.header.epoch;p.room=furniture.header.room;p.id=9;p.generation=2;
+                p.last_draw={124.f,100.f};p.last_draw_us=100000;
+                Actor hero{};hero.id=9;hero.generation=2;hero.room=p.room;hero.kind=1;
+                HoldView hold{};hold.begin(p,110000);
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x>122.f);
+                CHECK(hold.shown.x<123.f&&hold.shown.y==100.f);
+                for(int j=2;j<=9;j++)hold.settle(furniture,hero,{112,100},100000+16667*j);
+                CHECK(hold.since&&hold.settle(furniture,hero,{112,100},270000).x==112.f);
+                CHECK(hold.settle(furniture,hero,{118,100},286667).x<114.f);
+                hold.begin(p,110000,true);
+                for(int j=1;j<=34;j++)
+                    CHECK(hold.settle(furniture,hero,{112,100},100000+16667*j).x==124.f);
+                hold.wait_until=0;
+                auto restored=hold.settle(furniture,hero,{117,100},700000);
+                CHECK(restored.x>122.f&&restored.x<124.f);
+                for(int j=1;j<=5;j++)hold.settle(furniture,hero,{117,100},700000+j*16667);
+                CHECK(hold.shown.x==117.f);
+                hold.begin(p,110000,true);
+                for(int j=1;j<=62;j++)hold.settle(furniture,hero,{112,100},100000+16667*j);
+                CHECK(hold.shown.x<124.f&&hold.shown.x>120.f);
+                CHECK(p.last_draw.x==124.f&&p.last_draw_us==100000);
+                hold.begin(p,110000);++hero.generation;
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x==112.f&&!hold.since);
+                --hero.generation;
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{165,100},116667).x==165.f);
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{101,100},116667).x==101.f);
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{112,100},155000).x==112.f);
+                hold.begin(p,160000);CHECK(!hold.since);
+                hold.begin(p,110000);furniture.tiles[6].solid|=1ull<<7;
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x==112.f);
+                furniture.tiles[6].solid&=~(1ull<<7);
+            }
             MoveState approach{44.f,100.f};
             for(int i=0;i<80;i++)native_step(furniture,approach,walk_with_radius,127,0);
             CHECK(approach.x==58.f&&approach.y==100.f&&approach.vx==0.f);
@@ -2123,6 +2157,30 @@ int main(int argc,char **argv){
                 CHECK(resumed.count==pending[i]-(i==22?1:0));
             }
             CHECK(resumed.have_acked&&resumed.replays==stalled.replays+22&&!resumed.snaps);
+        }
+        {
+            // Still-connected guest with nine unacknowledged inputs when
+            // another seat drops. The held position wins at the barrier.
+            OwnPrediction held{};
+            held.reconcile(next,self,h,walk,1531,1000000,1634,false,1680);
+            auto prior=h;
+            for(uint32_t i=1532;i<=1540;i++){
+                held.step(next,127,0,i,1000000+(i-1531)*16667);
+                native_step(next,prior,walk,127,0);
+            }
+            CHECK(held.count==9&&held.state.x==prior.x&&prior.x>h.x);
+            held.snaps=2;held.max_blend_px=3.f;
+            held.resume_after_hold();
+            CHECK(!held.count&&!held.active()&&!held.have_acked&&!held.wait_started_us);
+            CHECK(held.snaps==2&&held.max_blend_px==3.f&&held.replays==1);
+            Actor raw=self;raw.x=400;raw.y=400;
+            CHECK(held.draw_position(raw,6300000).x==100.f);
+            held.step(next,-127,0,1541,6300000);
+            CHECK(held.count==1&&!held.active());
+            CHECK(held.reconcile(next,self,h,walk,1531,6310000,1634,false,1680)==0.f);
+            CHECK(held.active()&&held.state.x<h.x&&held.state.vx<0&&held.count==1);
+            CHECK(held.reconcile(next,self,h,walk,1541,6430000,1642,false,1688)>=0);
+            CHECK(held.have_acked&&!held.count&&held.snaps==2);
         }
         auto vote=g;
         const auto before=vote.state;

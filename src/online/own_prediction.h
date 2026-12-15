@@ -480,6 +480,17 @@ struct OwnPrediction {
         wait_started_us=0;resume_seq=0;
     }
     void reset(){*this={};}
+    // A recovery barrier discards queued movement on the host. During
+    // the countdown guests draw the held scene, not their predicted pose.
+    // Stay on that scene until fresh motion arrives. Preserve statistics
+    // across this discontinuity, including any earlier snap evidence.
+    void resume_after_hold(){
+        const auto prior_snaps=snaps,prior_corrections=corrections,prior_replays=replays,prior_slips=slips;
+        const float peak=max_blend_px;
+        reset();
+        snaps=prior_snaps;corrections=prior_corrections;replays=prior_replays;slips=prior_slips;
+        max_blend_px=peak;
+    }
     bool active()const{return valid&&!(params.flags&OwnUnsupported);}
     // Visits the recorded inputs of packet `seq` and newer, oldest first. Returns false when none is recorded.
     template<class Visit> bool inputs_from(uint32_t seq,Visit visit)const{
@@ -773,6 +784,58 @@ struct OwnPrediction {
         a.x=int16_t(pos.x*4.f);
         a.y=int16_t(pos.y*4.f);
         return a;
+    }
+};
+
+// The replica draws the host's frozen pose during recovery. Settle the
+// last predicted drawing onto that pose without stepping the simulation.
+struct HoldView {
+    DrawPosition shown{};
+    uint64_t since=0,last=0,wait_until=0;
+    uint32_t epoch=0,generation=0;
+    uint16_t id=0;
+    uint8_t room=0;
+    float radius=0;
+    void begin(const OwnPrediction &p,uint64_t now,bool returning=false){
+        *this={};
+        if(!p.active()||!p.last_draw_us||now<p.last_draw_us||now-p.last_draw_us>50000)return;
+        shown=p.last_draw;since=last=p.last_draw_us;
+        if(returning)wait_until=now+1000000;
+        epoch=p.epoch;generation=p.generation;id=p.id;room=p.room;radius=p.params.radius;
+    }
+    DrawPosition settle(const Scene &s,const Actor &hero,DrawPosition target,uint64_t now){
+        const auto finish=[&](){since=0;return target;};
+        if(!since||now<last||now-last>50000||now-since>350000||s.header.spectator||
+           epoch!=s.header.epoch||room!=s.header.room||room!=hero.room||id!=hero.id||
+           generation!=hero.generation||in_vehicle(hero))return finish();
+        const float dx=target.x-shown.x,dy=target.y-shown.y,distance=std::hypot(dx,dy);
+        if(!(distance<=24.f))return finish();
+        // The returning guest's old frame may be several ticks behind
+        // the host. Freeze briefly instead of travelling to it and back.
+        // Ready clears this grace interval before the replacement scene.
+        if(now<wait_until){since=last=now;return shown;}
+        const float step=std::min(1.6f,float(now-last)*.00009f);
+        if(distance<=step){
+            // Keep the resting point if the authoritative scene changes
+            // later during a slow reconnect. No prediction is running.
+            since=last=now;shown=target;return target;
+        }
+        // Reject even a possible wall corner or newly solid prop. The
+        // short visual transition must never carry us through a blocker.
+        const float left=std::min(target.x,shown.x),right=std::max(target.x,shown.x);
+        const float top=std::min(target.y,shown.y),bottom=std::max(target.y,shown.y);
+        for(int y=int(top)/16;y<=int(bottom)/16;++y)
+            for(int x=int(left)/16;x<=int(right)/16;++x)
+                if(tile_solid(s,x*64,y*64))return finish();
+        for(unsigned i=0;i<s.header.count;++i){
+            const auto &a=s.actors[i];
+            if(a.room!=room||!prop_blocks(a))continue;
+            const float x=(a.x+int8_t(a.upper))*.25f,y=a.y*.25f;
+            if(std::abs(x-std::clamp(x,left,right))<a.seat*.5f+radius&&
+               std::abs(y-std::clamp(y,top,bottom))<a.aim_angle*.1f+radius)return finish();
+        }
+        last=now;shown.x+=dx*(step/distance);shown.y+=dy*(step/distance);
+        return shown;
     }
 };
 }

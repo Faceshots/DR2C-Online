@@ -92,6 +92,7 @@ static bool recovery_expired(){return drnet::recovery_wire::expired(hold_since,h
 static void begin_hold(){
     if(hold_since)return;
     hold_limit=hosting?wait_option(0):remote_wait;hold_since=GetTickCount64();
+    if(!hosting)mission::hold_view.begin(mission::own_prediction,mission::monotonic_us(),host_missing);
     recovery::freeze();
 }
 static void end_hold(){
@@ -105,6 +106,7 @@ static void end_hold(){
         log_line(l);
     }
 #endif
+    mission::hold_view={};
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
     recovery::confirmed=0;resume_countdown={};restored_connection=false;
     mission::invalidate_char_cache();
@@ -218,6 +220,17 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
     case Continue:
         if(hosting)return false;
         if(value==remote_generation&&!host_missing){
+            // Only the first matching Continue ends this hold. A duplicate
+            // must not erase fresh inputs that were sent after resuming.
+            if(hold_since&&mission::replica.shown.header.number){
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),
+                    "resume-rebase",int(mission::own_prediction.count),int(mission::own_prediction.valid),
+                    int(mission::replica.shown.header.tick));
+#endif
+                mission::own_prediction.resume_after_hold();
+                mission::own_clock3=0;
+            }
             end_hold();
             // A road or ballot recovery can have no mission snapshot.
             if(state()==(int)(uintptr_t)mission::guest_state&&!mission::replica.shown.header.number)

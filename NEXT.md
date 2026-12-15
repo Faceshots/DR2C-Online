@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 4 of 6, reconnect view
+
+Hold a complete guest scene through recovery. Clear pre-resume movement when fresh control returns. Check the five-second countdown and the original seat, survivor and progress before crediting recovery.
+
 ## Protocol 78 review 3 of 6, vote input
 
 Discard pending presses when a mission vote opens. Wait for the host to resume input before showing speculative local actions. Supporting prediction checks cover blocked input, native collision during transitions and movement around corners. Confirm the first actual input after a long pause.

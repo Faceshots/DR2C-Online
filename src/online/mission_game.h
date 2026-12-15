@@ -77,6 +77,7 @@ static PlayerMotion visible_motion;
 static PlayerMotion door_motion;
 // The guest's own survivor: native-movement prediction stepped at 60 Hz, rebased on every PlayerMotion.
 static OwnPrediction own_prediction;
+static HoldView hold_view;
 static VoteReturn vote_return;
 #ifdef DRTC_ROAD_BENCH
 // Same delivered anchors and inputs as the actual predictor, from contact
@@ -4855,7 +4856,7 @@ static void render(){
 #ifdef DRTC_ROAD_BENCH
     DrawPosition before_clip{-1,-1},legacy_clip{};
     const bool trace_clip=prediction&&predict_own&&!retiring&&animlog::enabled()&&getenv("DRTC_FAKE_STEAM");
-    const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s,
+    DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s,
         trace_clip?&before_clip:nullptr,trace_clip?&legacy_clip:nullptr):
         DrawPosition{raw_camera.x*.25f,raw_camera.y*.25f};
     if(trace_clip&&before_clip.x>=0.f){
@@ -4865,9 +4866,13 @@ static void render(){
         emit("prop-input",before_clip);emit("prop-nearest",legacy_clip);emit("prop-output",center);
     }
 #else
-    const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s):
+    DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s):
         DrawPosition{raw_camera.x*.25f,raw_camera.y*.25f};
 #endif
+    if(hold_since&&hold_view.since){
+        if(preview||retiring||own_body_dead())hold_view={};
+        else center=hold_view.settle(s,raw_camera,center,now_us);
+    }
     if(prediction&&prediction->active()&&prediction->id==raw_camera.id&&
        prediction->generation==raw_camera.generation&&prediction->room==raw_camera.room){
         prediction->last_draw=center;prediction->last_draw_us=now_us;
@@ -5625,6 +5630,8 @@ static void apply_pending_weapon(Peer &p,int seat,uint64_t now_ms){
     cycle_weapon(survivor[seat],steps);
 }
 static void clear_view(bool recovering){
+    if(recovering)hold_view.wait_until=0;
+    else hold_view={};
     door_timing={};
     rollback_speculation("location_end",false);
     speculative.failed={};speculative.failed_epoch=0;
@@ -5648,6 +5655,15 @@ static void clear_view(bool recovering){
     vote_return={};own_prediction.reset();own_clock3=0;remote_interpolation.reset();remote_player_interp.reset();visible_motion={};door_motion={};last_input={};
     reset_net_telemetry();
     latched_buttons=0;prev_raw_buttons=0;pending_weapon_steps=0;
+#ifdef DRTC_ROAD_BENCH
+    // A connection reset cannot establish whether an outstanding press
+    // reached the host. Preserve this boundary without retrying the action.
+    if(recovering&&animlog::enabled()){
+        for(const auto &action:feedback.actions)if(action.pending)
+            animlog::event(animlog::open(save_dir),monotonic_us(),"action-interrupted",
+                int(action.number),int(action.press),int(action.epoch));
+    }
+#endif
     const auto last_action=feedback.serial;
     feedback={};feedback.serial=last_action;camera_offset={};pending_interaction_epoch=0;
     predicted_attack={};guest_camera_rumble={};predicted_swings_started=predicted_swings_confirmed=predicted_swings_cancelled=0;
@@ -6658,6 +6674,23 @@ static void mission_tick(){
             // and boards the car. Allow time for a full swing and round trip.
             if(getenv("DRTC_TEST_PRESS_ONLY")&&getenv("DRTC_FAKE_STEAM")){
                 if(t%800<100&&!car_menu.shown)v.buttons|=1;
+                // Test only, paired with a fixed camp entry and !disconnect-p2.
+                // Isolate one real button edge before the cut and leave time
+                // for the final ordinary acknowledgement before capture ends.
+                if(const char *probe=getenv("DRTC_TEST_RECOVERY_PRESS");probe&&animlog::enabled()){
+                    const uint32_t target=uint32_t(atoi(probe));
+                    static bool fired=false;
+                    const auto tick=visible_motion.tick;
+                    if(target>=1500&&target<=1680){
+                        if(!tick||(tick>=1400&&tick<1760)||tick>=2400)v.buttons&=uint8_t(~1u);
+                        if(!fired&&local_slot()==1&&tick>=target&&tick<1680&&
+                           visible_motion.epoch==v.epoch&&!car_menu.shown&&!(prev_raw_buttons&1)){
+                            fired=true;v.buttons|=1;
+                            animlog::event(animlog::open(save_dir),sampled_us,"recovery-edge",
+                                           int(target),int(tick),int(visible_motion.input_ack));
+                        }
+                    }
+                }
                 // Probe one ordinary button edge per observed control hold.
                 // Do not change the host clock, ack or input path.
                 if(getenv("DRTC_TEST_VOTE_EDGE")&&animlog::enabled()){
