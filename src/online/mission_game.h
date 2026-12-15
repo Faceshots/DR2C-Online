@@ -4246,6 +4246,13 @@ static void rollback_chain(const char *reason,bool restore=true){
 }
 static void expire_speculation(uint64_t now_us){
     const auto &l=speculative.lease;
+    if(l.final_retirement(replica.shown.header.epoch,remote_living)&&own_body_dead()){
+        // Neither restore stale movement nor blacklist a door the survivor
+        // never reached. Keep the host's last confirmed body for the fade.
+        speculation_event("retired",0,"no_living_seat");
+        chain_drawn={};room_wait={};clear_speculation();
+        return;
+    }
     if(chained && l.waiting()){
         if(chain_parent.lease.expired(now_us)){rollback_chain("timeout");return;}
         if(l.expired(now_us)){restore_chain_parent("timeout");return;}
@@ -6934,7 +6941,7 @@ static void mission_tick(){
                 if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;
             }
         } // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
-        if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw)test_door_walk(replica.shown,v);
+        if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw&&replica_control())test_door_walk(replica.shown,v);
 #ifdef DRTC_ROAD_BENCH
         // Test only. The host supplies chairs. Seat 2 releases them with
         // the usual guest controls, once per confirmed object identity.
@@ -7133,6 +7140,14 @@ static void mission_tick(){
                             : speculative_link(terrain_cache,decision_frame,intent,ready);
                         if(candidate.link){
                             wire.door=intent;
+#ifdef DRTC_ROAD_BENCH
+                            if(animlog::enabled()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_DOOR_LOG")){
+                                auto *log=animlog::open(save_dir);
+                                animlog::event(log,send_us,"door-local",int(x*100),int(y*100),candidate.link->facing);
+                                animlog::event(log,send_us,"door-anchor",int(m.own.x*100),int(m.own.y*100),int(peers[0].heartbeat_rtt_ms));
+                                animlog::event(log,send_us,"door-tile",int(intent.x),int(intent.y),int(intent.room));
+                            }
+#endif
                             if(door_preview_aligned(intent,candidate.link->facing,x,y,v.x,v.y,m.own,
                                                     peers[0].heartbeat_rtt_ms)){
                                 entry_link=candidate.link;entry_actor=&a;

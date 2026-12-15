@@ -5099,6 +5099,20 @@ int main(int argc,char **argv){
             host.x=168;CHECK(door_preview_aligned(north,0,168.f,198.f,0,-127,host,453));
             CHECK(!door_preview_aligned(door,1,153.f,197.f,127,0,host,450));
             host.y=200;CHECK(door_preview_aligned(door,1,153.f,200.f,127,0,host,450));
+            // C3. An early turn to a second door and a crowd-blocked return.
+            DoorIntent west{7,9,0,2,1},south{7,9,2,7,3};
+            host.x=35;host.y=45;
+            CHECK(!door_preview_aligned(west,3,29.f,44.f,-115,-53,host,515));
+            CHECK(door_preview_aligned(west,3,26.f,44.f,-115,-53,host,515));
+            CHECK(door_preview_aligned(west,3,29.f,44.f,-115,-53,host,250));
+            host.x=47;host.y=105;
+            CHECK(!door_preview_aligned(south,2,47.6f,101.2f,-40,120,host,500));
+            CHECK(door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            host.x=49;CHECK(!door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            host.x=168;host.y=201;
+            CHECK(!door_preview_aligned(door,1,149.f,201.f,115,-53,host,480));
+            CHECK(door_preview_aligned(door,1,149.f,201.f,127,0,host,480));
+            host.x=173;CHECK(!door_preview_aligned(north,0,171.f,203.f,-64,-127,host,480));
         }
         TerrainCache cache;cache.epoch=4;cache.rooms[2].complete=true;
         auto &links=cache.rooms[1].links;links.digest=f.links_digest;links.count=1;
@@ -5178,6 +5192,14 @@ int main(int argc,char **argv){
         // preserve the last camera for this gap, capped by the old lease.
         SpeculativeRoom retire{};
         CHECK(retire.start(f,door,links.entries[0],2344,10000,127,0,438));
+        CHECK(!retire.final_retirement(f.epoch,-1)); // initial mask is unknown
+        CHECK(!retire.final_retirement(f.epoch,1));  // teammate still alive
+        CHECK(!retire.final_retirement(f.epoch+1,0));
+        CHECK(retire.final_retirement(f.epoch,0));
+        auto after_death=retire;
+        after_death={};
+        CHECK(!after_death.final_retirement(f.epoch,0));
+        CHECK(!after_death.spectator_gap(f.epoch,true,true,290000));
         CHECK(!retire.spectator_gap(f.epoch,true,false,290000));
         CHECK(!retire.spectator_gap(f.epoch,false,true,290000));
         CHECK(!retire.spectator_gap(f.epoch+1,true,true,290000));

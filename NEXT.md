@@ -1,5 +1,11 @@
 # Where we left off
 
+## Protocol 78 guest door previews, local review only
+
+C3 observed one switch with no P2 at the last death and two other wrong destinations on long diagonal approaches. Retire previews when the authoritative living mask reaches zero. Keep the existing spectator transition with a living teammate. Defer extended diagonal camera switches over 250 ms RTT until within ten pixels and aligned with the door. Input intent and host authority remain unchanged. This can make some high-latency approaches wait for the host. The test build traces candidate geometry.
+
+Keep C3 under review. A real death during an active lease, wrong-door choices in crowds, garage spare seating and the historical script loader remain separate checks. No change to the protocol or released build.
+
 ## Protocol 78 held presses, local review only
 
 B3 reproduced an early rejection while the guest held an attack with two cooldown ticks left. The native action began two ticks later. Wait only for a continuous press on the same survivor and item, with six or fewer ticks remaining. Do not generate input. Reject an expired or superseded press. Wire format unchanged.
