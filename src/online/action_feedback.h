@@ -6,6 +6,63 @@
 namespace drmission {
 // Presentation only. A transport acknowledgement isn't a successful pickup,
 // and a confirmed swing isn't a damage receipt. Never write inventory here.
+// Native recovery can continue long after the visible swing ends. This
+// controls the speculative cue only. Every press still enters host input.
+// A stocked item can still be unavailable to this survivor. The native
+// action may fall back to a different animation, so wait for its pose.
+inline bool cue_ready(bool mobile,bool stocked,int swing,uint16_t recovery,bool filtered){
+    return mobile&&stocked&&!filtered&&swing==0&&recovery==0;
+}
+// The first pose after a ballot can advertise a ready weapon while the
+// native input clock is still stopped. Wait for a post-vote input ack or
+// clock progress before predicting an action. Never hold the input itself.
+struct VoteReturn {
+    uint64_t at=0;
+    uint32_t epoch=0,first=0,ticks=0,generation=0;
+    uint16_t id=0;
+    uint8_t room=0,seat=0;
+    bool submitted=false;
+    void pause(uint64_t now,uint32_t ep,uint8_t rm,uint8_t owner){
+        *this={};at=now;epoch=ep;room=rm;seat=owner;
+    }
+    bool matches(uint64_t now,uint32_t ep,uint8_t rm,uint8_t owner)const{
+        return at&&now>=at&&now-at<=500000&&epoch==ep&&room==rm&&seat==owner;
+    }
+    void sent(uint32_t seq){
+        if(at&&!submitted){first=seq;submitted=true;}
+    }
+    void observe(uint64_t now,uint32_t ep,uint8_t rm,uint8_t owner,uint16_t actor,
+                 uint32_t gen,uint32_t native,uint32_t ack){
+        if(!at)return;
+        if(!matches(now,ep,rm,owner)||!actor||
+           (id&&(actor!=id||gen!=generation||int32_t(native-ticks)>0))||
+           (submitted&&ack&&int32_t(ack-first)>=0)){
+            *this={};
+            return;
+        }
+        if(!id){id=actor;generation=gen;ticks=native;}
+    }
+    bool waiting(uint64_t now,uint32_t ep,uint8_t rm,uint8_t owner,uint16_t actor,uint32_t gen)const{
+        return matches(now,ep,rm,owner)&&(!id||(actor==id&&gen==generation));
+    }
+};
+// A held press can start on the host after the earlier edge was declined.
+// Draw the observed countdown without issuing another press or hit effect.
+struct ObservedSwing {
+    uint32_t epoch=0;
+    uint16_t actor=0;
+    uint32_t generation=0;
+    uint16_t equipment=0;
+    uint8_t room=0,ticks=0,press=0;
+    uint64_t at=0;
+    int phase(uint32_t ep,uint16_t id,uint32_t gen,uint16_t item,uint8_t rm,
+              uint64_t now,uint8_t predicted,double elapsed)const{
+        if(!actor||epoch!=ep||actor!=id||generation!=gen||equipment!=item||room!=rm||
+           now<at||now-at>100||!ticks||ticks>14)return -1;
+        if((predicted&&predicted==press)||(elapsed>=0.&&elapsed<14.))return -1;
+        return 14-int(ticks);
+    }
+};
 struct ActionFeedback {
     enum Outcome : uint8_t { Rejected, Accepted, Expired };
     struct Action {

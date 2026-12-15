@@ -49,6 +49,46 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
+        CHECK(cue_ready(true,true,0,0,false));
+        CHECK(!cue_ready(true,true,0,1,false)&&!cue_ready(true,true,0,55,false));
+        CHECK(!cue_ready(true,true,4,0,false)&&!cue_ready(true,false,0,0,false)&&!cue_ready(false,true,0,0,false));
+        CHECK(!cue_ready(true,true,0,0,true));
+        CHECK(!cue_ready(true,false,0,0,true));
+        // scope-vote100. First motion after leave ballot, native 333,
+        // ack 282. Inputs 304 and 305 have yet to be consumed.
+        VoteReturn resume;
+        CHECK(!resume.waiting(1000,1,0,1,3,1));
+        resume.pause(1000,1,0,1);
+        CHECK(resume.waiting(1200,1,0,1,3,1));
+        resume.sent(304);resume.sent(305);
+        resume.observe(17000,1,0,1,3,1,333,282);
+        CHECK(resume.waiting(17264,1,0,1,3,1));
+        CHECK(!resume.waiting(17264,1,0,1,3,2)&&!resume.waiting(17264,1,0,2,3,1));
+        CHECK(!resume.waiting(17264,2,0,1,3,1)&&!resume.waiting(17264,1,1,1,3,1));
+        CHECK(!resume.waiting(501001,1,0,1,3,1));
+        auto acked=resume;
+        acked.observe(19000,1,0,1,3,1,333,304);
+        CHECK(!acked.waiting(19001,1,0,1,3,1));
+        resume.observe(33667,1,0,1,3,1,333,282);
+        CHECK(resume.waiting(33670,1,0,1,3,1));
+        resume.observe(50334,1,0,1,3,1,334,282);
+        CHECK(!resume.waiting(50335,1,0,1,3,1));
+        resume.pause(60000,1,0,1);
+        resume.sent(0xfffffffeu);
+        resume.observe(65000,1,0,1,3,1,333,1);
+        CHECK(!resume.waiting(65001,1,0,1,3,1));
+        ObservedSwing seen{12,4,7,10,3,12,44,1000};
+        CHECK(seen.phase(12,4,7,10,3,1000,0,-1)==2);
+        CHECK(seen.phase(12,4,7,10,3,1010,44,16)==-1);
+        CHECK(seen.phase(12,4,7,10,3,1010,45,6)==-1);
+        CHECK(seen.phase(12,4,7,10,3,1010,42,35)==2);
+        CHECK(seen.phase(12,4,7,10,3,1101,0,-1)==-1);
+        CHECK(seen.phase(13,4,7,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,5,7,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,8,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,65543,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,7,11,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,7,10,4,1010,0,-1)==-1);
         ActionFeedback q{};
         int closed=0;auto close=[&](const auto &,auto result){closed+=1+int(result);};
         q.begin(1,9,2,255,100);q.begin(1,9,2,1,120);
@@ -1489,6 +1529,92 @@ int main(int argc,char **argv){
             draw.valid=true;draw.id=1;draw.generation=5;draw.room=own.room;draw.params=walk_with_radius;
             draw.state={58.f,100.f};draw.err_x=4.f;
             CHECK(draw.draw_position(own,0,&furniture).x==58.f);
+            // A grounded prop can briefly overlap the authoritative footprint.
+            // Reproduce the 3.75 px projection at input 978 from send-control10.
+            {
+                const MoveState anchor{61.75f,100.f};
+                const ReplayContacts contact{nullptr,0,&anchor};
+                MoveState body=anchor;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==anchor.x);
+                body.vx=-.5f;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==61.25f&&body.vx==-.5f);
+                body.vx=1.f;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==61.25f&&body.vx==0.f);
+                body={58.f,100.f,1.f};
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==58.f);
+                // Two recorded contacts from the corner and boundary stress cases.
+                const MoveState corner{188.4762f,414.2917f};
+                float tx=188.1f,ty=414.9f;
+                CHECK(anchored_face(tx,ty,193.5f,422.5f,5.f,6.8f,5.f,corner,nullptr));
+                CHECK(ty<=414.31f&&tx<188.1f);
+                const MoveState edge{53.426f,.9124f};
+                tx=54.41f;ty=2.23f;
+                CHECK(anchored_face(tx,ty,52.25f,11.25f,5.f,6.8f,5.f,edge,nullptr));
+                CHECK(anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,edge,nullptr));
+                CHECK(tx==54.41f&&std::abs(ty-edge.y)<.001f);
+                CHECK(!anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,{49.f,0.f},nullptr));
+                CHECK(!anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,{53.5f,7.f},nullptr));
+                auto landing=draw;
+                landing.state=anchor;landing.err_x=0.f;
+                landing.epoch=furniture.header.epoch;
+                landing.last_host_us=100;landing.last_host_x=anchor.x;landing.last_host_y=anchor.y;
+                CHECK(landing.draw_position(own,101,&furniture).x==anchor.x);
+                CHECK(landing.draw_position(own,75101,&furniture).x==58.f);
+                ++landing.epoch;
+                CHECK(landing.draw_position(own,101,&furniture).x==58.f);
+                for(float side:{-1.f,1.f}){
+                    MoveState top{80.f,100.f+side*10.f},v=top;
+                    v.vy=-side;
+                    native_thing_move(furniture,v,walk_with_radius,{nullptr,0,&top});
+                    CHECK(v.y==top.y&&v.vy==0.f);
+                    MoveState deep{80.f+side*14.f,100.f},d=deep;
+                    native_thing_move(furniture,d,walk_with_radius,{nullptr,0,&deep});
+                    CHECK(d.x==80.f+side*22.f);
+                }
+            }
+            // Cross the bisector of all four corners with the same tiny
+            // blend step. Native replay must still select the nearest face.
+            for(float sx:{-1.f,1.f})for(float sy:{-1.f,1.f}){
+                const float cx=80.f+sx*16.f,cy=100.f+sy*8.f;
+                draw.state={cx+sx*6.f,cy};
+                DrawPosition last{};
+                for(int j=-24;j<=24;++j){
+                    draw.err_x=sx*(-6.f+j*.25f);
+                    draw.err_y=sy*(-j*.25f);
+                    const auto pos=draw.draw_position(own,0,&furniture);
+                    const float gx=std::max(0.f,(pos.x-cx)*sx),gy=std::max(0.f,(pos.y-cy)*sy);
+                    CHECK(std::abs(std::hypot(gx,gy)-6.f)<.001f);
+                    if(j>-24)CHECK(std::hypot(pos.x-last.x,pos.y-last.y)<.6f);
+                    last=pos;
+                }
+                float x=cx+sx*.01f,y=cy;
+                clip_prop_overlap(furniture,6.f,x,y);
+                CHECK(std::abs(x-cx-sx*6.f)<.001f&&y==cy);
+                draw.params=noclip;draw.err_x=-sx*6.f;draw.err_y=0;
+                const auto free=draw.draw_position(own,0,&furniture);
+                CHECK(free.x==cx&&free.y==cy);
+                draw.params=walk_with_radius;
+            }
+            draw.state={58.f,92.f};draw.err_x=6.f;draw.err_y=0.f;
+            const auto corner=draw.draw_position(own,0,&furniture);
+            CHECK(corner.x<64.f&&corner.y<92.f);
+            // A new prop requires a push but the alternative corner
+            // must not make that push larger than nearest-face clipping.
+            draw.last_draw={64,86};draw.last_draw_us=1000;draw.err_at_us=18000;
+            const auto blocked=draw.draw_position(own,18000,&furniture);
+            CHECK(blocked.x==64.f&&blocked.y==86.f);
+            draw.last_draw={corner.x-.5f,corner.y};
+            const auto along=draw.draw_position(own,18000,&furniture);
+            CHECK(along.x==corner.x&&along.y==corner.y);
+            draw.last_draw_us=0;
+            furniture.tiles[5].solid|=1ull<<3;
+            CHECK(!move_solid(furniture,64.f,86.f));
+            const auto safe=draw.draw_position(own,0,&furniture);
+            CHECK(!move_solid(furniture,safe.x,safe.y));
         }
 
         // _resolve_pos_dir from inside the wall points out of it, toward the nearer side.
@@ -1499,6 +1625,28 @@ int main(int argc,char **argv){
         // Outside the room and outside the published window are solid.
         CHECK(move_solid(s,-0.1f,5.f)&&move_solid(s,5.f,32*16.f)&&!move_solid(s,5.f,5.f)&&move_solid(s,8192.f,5.f));
 
+        {
+            // C4 return to room 0. Native poses after entering the upper wall.
+            Scene landing=s;
+            const auto band=uint64_t(7)<<14;
+            landing.tiles[10].solid|=band;
+            landing.tiles[11].solid|=band;
+            MoveState spawn{248.f,184.f,0.f,0.f};
+            MoveParams local{1.f,.9f,0,preview_entry(landing,spawn)};
+            CHECK(local.entry.x<0);
+            CHECK(EntryTile::from_host(landing,spawn).contains(248.f,184.f));
+            const float y[]={186.32f,188.04f,189.34f,190.31f,191.04f,191.58f};
+            for(float expected:y){
+                native_step(landing,spawn,local,0,127);
+                CHECK(std::abs(spawn.y-expected)<.015f&&spawn.x==248.f);
+            }
+            landing.tiles[12].solid|=band;
+            CHECK(preview_entry(landing,{248.f,184.f}).x==15);
+            landing.tiles[11].solid&=~(uint64_t(1)<<14);
+            landing.tiles[11].solid&=~(uint64_t(1)<<16);
+            CHECK(preview_entry(landing,{248.f,184.f}).x==15);
+            CHECK(preview_entry(landing,{232.f,184.f}).x<0);
+        }
         // Rebase and replay: a host running the same code with the same inputs, acknowledging each input
         // 6 ticks later, produces zero corrections and no snaps, including along the wall.
         Actor self{};self.id=9;self.generation=2;self.kind=1;self.room=4;self.seat=1;
@@ -1593,6 +1741,202 @@ int main(int argc,char **argv){
                     CHECK(std::abs(phase.draw_position(self,time).x-expected)<.0001f);
                 }
             }
+        }
+        {
+            // Startup blocks input for many world ticks. Keep commands for
+            // acknowledgements without predicting a burst on the first read.
+            OwnPrediction g{};
+            MoveParams locked=walk;locked.flags|=OwnInputBlocked;
+            MoveState h{200.f,100.f,0.f,-1.f};
+            uint64_t at=100000;
+            g.reconcile(s,self,h,locked,0,at,0,false,70);
+            {
+                auto attached=g;
+                attached.step(s,127,0,1,at+1000);
+                CHECK(attached.state.y==h.y&&attached.count==1);
+                attached.reconcile(s,self,h,locked,0,at+16667,0,false,71);
+                CHECK(attached.entry_hold.stopped&&attached.last_error_px==0.f);
+                auto moved=h;moved.y-=1;
+                attached.reconcile(s,self,moved,locked,0,at+33334,0,false,72);
+                CHECK(!attached.entry_hold.stopped&&attached.state.y==moved.y);
+            }
+            for(unsigned i=1;i<=24;i++){
+                at+=16667;
+                g.step(s,0,127,i,at);
+                h.y+=h.vy;h.vy*=.9f;
+                g.reconcile(s,self,h,locked,0,at,0,false,70+i);
+                CHECK(g.state.y==h.y&&g.count==i&&!g.entry_hold.limit);
+            }
+            g.reconcile(s,self,h,walk,3,at+=16667,1,false,95);
+            CHECK(g.count==21&&g.entry_hold.limit==1&&std::abs(g.state.y-h.y)<1.f);
+            g.step(s,127,0,25,at);
+            CHECK(g.state.vx>0.f);
+            g.reconcile(s,self,h,walk,24,at+=16667,2,false,96);
+            CHECK(g.count==1&&g.entry_hold.limit==OwnPrediction::Ring);
+            // cue-vote100. Ticks 635 and 636 arrived 28 us apart on
+            // local step 15. Keep the target tick while replacing the base.
+            {
+                OwnPrediction::EntryHold gate;
+                gate.observe(500,632,361,360,false,true,true,11,11,true);
+                gate.observe(1000,633,361,360,false,true,true,12,12,true);
+                CHECK(gate.stopped&&gate.resume);
+                gate.observe(32467,634,362,372,false,false,false,9,14,true);
+                CHECK(gate.limit==1&&!gate.stopped);
+                gate.observe(49619,635,363,374,false,false,false,9,15,true);
+                CHECK(gate.limit==2);
+                auto prior=gate,normal=gate,small=gate,stale=gate;
+                gate.observe(49647,636,364,374,false,false,false,8,15,true);
+                prior.observe(49647,636,364,374,false,false,false,8,15,false);
+                CHECK(gate.limit==1&&prior.limit==3&&gate.deferred==2);
+                normal.observe(49647,636,364,374,false,false,false,8,16,true);
+                CHECK(normal.limit==3);
+                small.observe(49647,636,364,374,false,false,false,3,15,true);
+                CHECK(small.limit==OwnPrediction::Ring);
+                stale.observe(130000,636,364,374,false,false,false,8,15,true);
+                CHECK(stale.limit==OwnPrediction::Ring);
+                gate.observe(49680,637,365,375,false,false,false,8,15,true);
+                CHECK(gate.limit==2);
+                for(unsigned j=1;j<=8;j++)
+                    gate.observe(49680+16667*j,637+j,365+j,375+j,false,false,false,11,15+j,true);
+                CHECK(gate.limit==OwnPrediction::Ring);
+                gate.observe(190000,646,373,383,true,true,true,11,24,true);
+                CHECK(!gate.limit&&!gate.deferred&&!gate.resume);
+                // swing-vote100 at spawn. The same 28 us separation
+                // must preserve the old lead after a moving input lock.
+                OwnPrediction::EntryHold launch;
+                launch.observe(1000,257,0,0,true,true,false,41,41,true);
+                launch.observe(34748,258,1,33,false,false,false,6,42,true);
+                launch.observe(51420,259,2,33,false,false,false,7,43,true);
+                launch.observe(51448,260,3,34,false,false,false,6,43,true);
+                CHECK(launch.limit==3&&!launch.deferred&&!launch.resume);
+            }
+            // batch-vote10. A swing clock held at 12 across the vote
+            // must not let the guest replay movement through the freeze.
+            {
+                OwnPrediction paused;
+                const MoveState held{130.9007f,175.9902f,-.2013f,.0359f};
+                const MoveParams native{1.f,.9f,0};
+                paused.step(s,0,-127,372,100000);
+                paused.reconcile(s,self,held,native,369,116000,341,true,605,12);
+                paused.reconcile(s,self,held,native,369,132000,341,true,606,12);
+                CHECK(paused.entry_hold.stopped&&paused.state.x==held.x&&paused.state.y==held.y);
+                for(unsigned k=0;k<12;k++){
+                    paused.step(s,127,0,373+k,133000+16667*k,false,true);
+                    paused.reconcile(s,self,held,native,369,148667+16667*k,341,true,607+k,12);
+                }
+                CHECK(paused.state.y==held.y&&paused.count==13);
+                auto impact=paused;
+                impact.reconcile(s,self,held,native,369,352000,341,true,619,4,3);
+                CHECK(!impact.entry_hold.stopped&&impact.entry_hold.limit==OwnPrediction::Ring);
+                paused.reconcile(s,self,{130.8276f,175.7645f,-.0731f,-.0073f},native,378,352000,342,true,619,11);
+                CHECK(!paused.entry_hold.stopped&&paused.entry_hold.limit==1);
+                CHECK(paused.state.x>130.8276f&&paused.last_error_px<.5f);
+            }
+            // The vote has closed but a survivor with residual velocity
+            // stays fixed until its input clock starts again.
+            g.reset();h={200.f,100.f,-.66f,-.45f};
+            g.reconcile(s,self,h,walk,19,at,1,false,245);
+            for(unsigned i=1;i<=13;i++){
+                at+=16667;
+                g.step(s,0,-127,25+i,at);
+                g.reconcile(s,self,h,walk,19,at,1,false,245+i);
+                CHECK(g.entry_hold.stopped&&g.state.x==h.x&&g.state.y==h.y);
+            }
+            CHECK(g.waiting_for_control(s.header.epoch,self,at));
+            CHECK(!g.waiting_for_control(s.header.epoch+1,self,at));
+            CHECK(!g.waiting_for_control(s.header.epoch,self,at+75001));
+            auto moved=self;++moved.room;
+            CHECK(!g.waiting_for_control(s.header.epoch,moved,at));
+            auto held=g;
+            held.step(s,127,0,39,at+1000,false,true);
+            CHECK(held.count==g.count+1&&held.state.x==h.x&&held.state.y==h.y);
+            auto gap=g;gap.step(s,127,0,39,at+75001);
+            CHECK(gap.state.x!=h.x);
+            auto other=g;auto replacement=self;replacement.generation++;
+            CHECK(!g.waiting_for_control(s.header.epoch,replacement,at));
+            other.reconcile(s,replacement,h,walk,19,at+1,1,false,259);
+            CHECK(!other.entry_hold.stopped&&other.entry_hold.limit==OwnPrediction::Ring);
+            auto attack=g;attack.step(s,0,0,39,at+1000,true,true);
+            CHECK(attack.state.swing==SwingTicks-1);
+            g.step(s,-127,0,39,at);
+            CHECK(g.state.x==h.x&&g.count==14);
+            h.x-=.6f;h.y-=.4f;
+            g.reconcile(s,self,h,walk,19,at+=16667,2,false,259);
+            CHECK(!g.entry_hold.stopped&&g.entry_hold.limit==1&&g.state.x<h.x);
+            CHECK(!g.waiting_for_control(s.header.epoch,self,at));
+            g.reconcile(s,self,h,walk,38,at+=16667,3,false,260);
+            CHECK(g.count==1&&g.entry_hold.limit==OwnPrediction::Ring);
+            // A fresh native tick or normal acknowledged movement is not a pause.
+            g.reconcile(s,self,h,walk,38,at+=16667,4,false,261);
+            CHECK(!g.entry_hold.stopped);
+            g.reconcile(s,self,h,walk,38,at+=16667,4,false,262);
+            CHECK(!g.entry_hold.stopped);
+        }
+        {
+            // Two consecutive pauses from impact-two50. The second native
+            // freeze at countdown 3 has no separate wire pause field.
+            const MoveState stop{200.f,100.f,0.f,0.f};
+            OwnPrediction g{};
+            g.reconcile(s,self,stop,walk,0,1000,318,false,570);
+            for(unsigned i=1;i<=5;i++)g.step(s,127,0,i,11000);
+            g.reconcile(s,self,stop,walk,1,20000,319,true,571,4,5);
+            CHECK(g.pause_lead.limit==4&&g.count==4);
+            auto contact=g;
+            auto turn=g;
+            turn.step(s,-127,0,6,30000);
+            CHECK(turn.state.vx<g.state.vx);
+            turn.reconcile(s,self,stop,walk,1,36667,319,true,572,4,4);
+            CHECK(turn.state.x<g.state.x&&turn.count==5);
+            auto pressed=g;
+            pressed.step(s,127,0,6,30000,true,true);
+            CHECK(pressed.state.swing==SwingTicks-1);
+            for(uint32_t i=1;i<=12;i++){
+                const uint64_t at=20000+16667*i;
+                float before=g.state.x;
+                g.step(s,127,0,5+i,at);
+                CHECK(g.state.x==before);
+                g.reconcile(s,self,stop,walk,1,at,319+(i>=6)+(i>=12),true,571+i,
+                            i<6?4:i<12?3:2,i<5?5-i:0);
+                CHECK(g.pause_lead.limit==4&&g.count==4+i&&g.state.x<201.f);
+            }
+            unsigned buffered=0;
+            CHECK(g.inputs_from(2,[&](int8_t,int8_t){++buffered;})&&buffered==16);
+            float correction=g.reconcile(s,self,stop,walk,13,237000,322,true,584,1,0);
+            CHECK(!g.pause_lead.limit&&g.count==4&&correction<1.f);
+            const float resumed=g.state.x;
+            g.step(s,127,0,18,250000);
+            CHECK(g.state.x>resumed);
+            auto gap=contact;
+            gap.step(s,127,0,6,100001);
+            CHECK(gap.state.x>contact.state.x);
+            gap.reconcile(s,self,stop,walk,1,100002,319,true,574,4,2);
+            CHECK(!gap.pause_lead.limit);
+            auto burst=contact;
+            burst.reconcile(s,self,stop,walk,1,20001,319,true,575,4,1);
+            CHECK(burst.pause_lead.limit==4);
+            burst.reconcile(s,self,stop,walk,1,20002,320,true,574,4,2);
+            CHECK(!burst.pause_lead.limit);
+            auto ordinary=contact;
+            ordinary.reconcile(s,self,stop,walk,1,36667,320,true,572,4,0);
+            CHECK(!ordinary.pause_lead.limit);
+            auto blocked=contact;
+            auto inhibit=walk;inhibit.flags|=OwnInputBlocked;
+            blocked.reconcile(s,self,stop,inhibit,1,36667,319,true,572,4,4);
+            CHECK(!blocked.pause_lead.limit);
+            Actor replaced=self;replaced.generation++;
+            contact.reconcile(s,replaced,stop,walk,1,36667,319,true,572,4,4);
+            CHECK(!contact.pause_lead.limit);
+            OwnPrediction::PauseLead budget{};
+            budget.observe(1,10,20,30,true,19);
+            CHECK(!budget.limit);
+            budget.observe(1,10,20,30,true,7);
+            budget.observe(50000,12,20,30,false,9);
+            budget.observe(100000,16,20,30,false,13);
+            budget.observe(170000,20,20,30,false,17);
+            budget.observe(240000,24,20,30,false,21);
+            CHECK(budget.limit==7&&!budget.fresh(275002));
+            budget.observe(250000,27,20,30,false,24);
+            CHECK(!budget.limit);
         }
         OwnPrediction own{};
         CHECK(own.draw(self,1).x==self.x&&!own.active()); // nothing drawn until the first host state
@@ -1749,6 +2093,57 @@ int main(int argc,char **argv){
         CHECK(g.count==1&&g.state.vx>0);
         for(uint32_t i=4;i<=165;i++)g.step(next,127,0,i,381000ull+(i-3)*16667ull);
         const auto replays=g.replays;
+        // A ballot and a transport stall may both outlast the coast timer.
+        // Only commands sent since the ballot belong to the new replay.
+        {
+            // Timing regression from the 300 ms guest trace, worlds 603-625.
+            // Model a stationary body with 23 pending steps before the vote.
+            // World 603 echoes 364, world 625 finally echoes command 387.
+            OwnPrediction stalled{};
+            stalled.reconcile(next,self,h,walk,363,1000000,355,false,602);
+            for(unsigned i=364;i<=386;++i)stalled.step(next,0,0,i);
+            auto resumed=stalled;
+            resumed.pause_for_vote();
+            constexpr unsigned elapsed[]={0,14,16315,34256,50048,50064,66108,100472,100490,150743,
+                150774,165860,184438,215648,232569,232584,232608,249928,282351,315657,332567,349395,365426};
+            constexpr unsigned pending[]={1,1,1,2,4,4,4,6,6,9,9,11,11,14,14,14,14,15,17,20,20,21,22};
+            unsigned sent=0;
+            for(unsigned i=0;i<23;++i){
+                const uint64_t at=16050597ull+elapsed[i];
+                while(sent<pending[i]){
+                    const auto seq=387+sent++;
+                    stalled.step(next,0,0,seq,at);
+                    resumed.step(next,0,0,seq,at);
+                }
+                const auto ack=i==22?387u:364u;
+                const auto ticks=356u+(i>15?i-15:0u);
+                const auto old=stalled.reconcile(next,self,h,walk,ack,at,ticks,false,603+i);
+                CHECK((old<0)==(i<22));
+                CHECK(resumed.reconcile(next,self,h,walk,ack,at,ticks,false,603+i)==0.f);
+                CHECK(resumed.count==pending[i]-(i==22?1:0));
+            }
+            CHECK(resumed.have_acked&&resumed.replays==stalled.replays+22&&!resumed.snaps);
+        }
+        auto vote=g;
+        const auto before=vote.state;
+        vote.pause_for_vote();
+        CHECK(!vote.count&&vote.steps==g.steps&&vote.active()&&!vote.have_acked&&!vote.have_base);
+        vote.step(next,-127,0,166,3100000);
+        CHECK(vote.count==1&&vote.state.x==before.x&&vote.state.vx==before.vx);
+        auto lost=vote;
+        for(uint32_t i=167;i<=186;++i)lost.step(next,-127,0,i,3100000ull+(i-166)*16667ull);
+        CHECK(lost.reconcile(next,self,h,walk,4,3450000)<0&&lost.resume_seq==186);
+        CHECK(lost.reconcile(next,self,h,walk,186,3460000)>=0&&!lost.count&&!lost.awaiting_vote_pose);
+        CHECK(vote.reconcile(next,self,h,walk,4,3110000)>=0&&!vote.wait_started_us);
+        CHECK(vote.count==1&&vote.state.vx<0&&vote.replays==replays+1&&!vote.awaiting_vote_pose);
+        const float velocity=vote.state.vx;
+        vote.step(next,-127,0,167,3120000);
+        CHECK(vote.state.vx<velocity&&vote.count==2);
+        CHECK(vote.reconcile(next,self,h,walk,167,3130000)>=0&&!vote.count&&vote.have_acked);
+        vote.pause_for_vote();vote.pause_for_vote();
+        CHECK(!vote.count&&vote.awaiting_vote_pose&&!vote.have_acked);
+        vote.enter_scene(s);
+        CHECK(!vote.awaiting_vote_pose);
         CHECK(g.reconcile(next,self,h,walk,4,3100000)<0 && g.replays==replays);
         CHECK(g.reconcile(next,self,h,walk,100,3120000)<0 && g.replays==replays);
         OwnPrediction timeout=g;
@@ -1760,6 +2155,27 @@ int main(int argc,char **argv){
         using namespace drmission;
         PlayerMotion m{1,2,0,2,{},{}};
         CHECK(valid_motion_wire(m)&&own_motion_matches(m,1)&&own_motion_matches(m,0));
+        {
+            auto pose=m;
+            pose.input_ack=48;pose.tick=600;pose.attack_ack[1]=8;pose.attack_state[1]=4;
+            auto decline=[&](unsigned seat,uint32_t ep,uint8_t rm,uint8_t press,uint64_t last,uint64_t now){
+                return ballot_decline(pose,seat,ep,rm,press,2000000,last,now);
+            };
+            CHECK(!decline(1,1,0,9,0,2030000)); // partial scene anchor
+            pose.own.flags=OwnPresent;
+            CHECK(!decline(1,1,0,9,0,2030000)); // invalid gain
+            pose.own.gain=1.f;pose.own.damp=.9f;
+            CHECK(!decline(1,2,0,9,0,2030000)&&!decline(1,1,1,9,0,2030000));
+            CHECK(!decline(0,1,0,9,0,2030000)&&!decline(4,1,0,9,0,2030000)&&!decline(2,1,0,9,0,2030000));
+            CHECK(!decline(1,1,0,0,0,2030000)&&!decline(1,1,0,8,0,2030000));
+            CHECK(!decline(1,1,0,9,0,1999999)&&!decline(1,1,0,9,0,3000001));
+            CHECK(!decline(1,1,0,9,2010000,2059999));
+            CHECK(pose.attack_ack[1]==8&&pose.attack_state[1]==4);
+            CHECK(decline(1,1,0,9,2010000,2060000));
+            CHECK(pose.attack_ack[1]==9&&!pose.attack_state[1]&&pose.input_ack==48&&pose.tick==600);
+            CHECK(valid_motion_wire(pose)&&own_motion_matches(pose,1));
+            CHECK(!decline(1,1,0,9,0,2100000));
+        }
         {
             PlayerMotion arrival=m;
             arrival.arrival_car={1,4,-640,1280,0,5};
@@ -3358,6 +3774,26 @@ int main(int argc,char **argv){
             CHECK(latch.poll_tick_buttons()==1&&latch.consume_attack_seq()==12);
             CHECK(latch.poll_tick_buttons()==0&&latch.poll_tick_buttons()==0);
             CHECK(latch.consume_tab()&&latch.consume_tab()&&!latch.consume_tab());
+            {
+                HostInputLatch waiting{};InputCounters totals{};uint32_t direction=0;
+                InputState press=v;press.held=5;press.presses[PressAttack]=1;press.attack_seq=255;
+                waiting.receive(press,totals,0,false,21,direction);
+                auto current=waiting.input;
+                CHECK(waiting.cancel_ballot_queue(current)==255&&current.buttons==4&&waiting.input.buttons==4);
+                CHECK(waiting.cancel_ballot_queue(current)==0&&waiting.consume_tab());
+                CHECK(waiting.poll_tick_buttons()==4&&waiting.consume_attack_seq()==0);
+                press.held=0;waiting.receive(press,totals,0,false,22,direction);
+                CHECK(waiting.poll_tick_buttons()==0); // no duplicate from repeated totals
+                press.presses[PressAttack]++;press.attack_seq=1;
+                waiting.receive(press,totals,0,false,23,direction);
+                CHECK(waiting.poll_tick_buttons()==1&&waiting.cancel_ballot_queue(current)==0);
+                CHECK(waiting.consume_attack_seq()==1); // already polled
+                press.presses[PressAttack]+=3;press.attack_seq=4;
+                waiting.receive(press,totals,0,false,24,direction);
+                CHECK(waiting.poll_tick_buttons()==0&&waiting.poll_tick_buttons()==1);
+                CHECK(waiting.cancel_ballot_queue(current)==4&&waiting.consume_attack_seq()==2);
+                CHECK(!waiting.queued[PressAttack]&&waiting.poll_tick_buttons()==0);
+            }
             {
                 // A survivor that skips its input read rejects every queued Attack under the newest id.
                 HostInputLatch stunned{};InputCounters sc{};uint32_t sd=0;InputState sv=v;

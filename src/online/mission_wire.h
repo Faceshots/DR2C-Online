@@ -939,6 +939,19 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     }
     return true;
 }
+// A ballot suspends the normal motion stream. Return a newly declined
+// attack on the last complete pose for this recipient. Never synthesize
+// an input acknowledgement or a motion tick from a partial scene anchor.
+inline bool ballot_decline(PlayerMotion &pose,unsigned seat,uint32_t epoch,uint8_t room,
+                           uint8_t press,uint64_t sent_us,uint64_t reply_us,uint64_t now_us){
+    if(!seat||seat>=4||!press||!sent_us||now_us<sent_us||now_us-sent_us>1000000||
+       (reply_us&&(now_us<reply_us||now_us-reply_us<50000))||
+       pose.epoch!=epoch||pose.room!=room||!(pose.own.flags&OwnPresent)||
+       !valid_motion_wire(pose)||!own_motion_matches(pose,seat)||pose.attack_ack[seat]==press)return false;
+    pose.attack_ack[seat]=press;
+    pose.attack_state[seat]&=uint8_t(~4u);
+    return true;
+}
 inline bool motion_applicable(const PlayerMotion &m,const Receiver &r){
     const auto &s=r.shown;
     if(!s.header.number||m.epoch!=s.header.epoch||m.room!=s.header.room||m.frame<s.header.number)return false;
@@ -1065,6 +1078,15 @@ struct HostInputLatch {
         if(queued[PressAttack]){id=attack_seq_tail;queued[PressAttack]=0;}
         pending_attack_seq=0;
         return id;
+    }
+    // The vote opened after admission, before a native input read. Only
+    // cancel unpolled edges. A polled press still owns its evaluation.
+    uint8_t cancel_ballot_queue(Input &current){
+        if(!queued[PressAttack])return 0;
+        queued[PressAttack]=0;
+        input.buttons&=uint8_t(~1u);
+        current.buttons&=uint8_t(~1u);
+        return attack_seq_tail;
     }
     bool consume_tab(){
         if(!queued[PressTab])return false;

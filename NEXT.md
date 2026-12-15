@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 3 of 6, vote input
+
+Discard pending presses when a mission vote opens. Wait for the host to resume input before showing speculative local actions. Supporting prediction checks cover blocked input, native collision during transitions and movement around corners. Confirm the first actual input after a long pause.
+
 ## Protocol 78 review 2 of 6, script loader
 
 The first nip and drop errors in preserved diagnostics arose inside nested evaluation by the local read and write compiler. Emit the same instructions directly. Other failures occurred outside that stack. Stop transport on incomplete registration or reload. Keep startup and fourth-seat admission under separate review.

@@ -707,6 +707,21 @@ static void log_panel(){
 }
 static void vote_tick(){
     using namespace eventvote;
+#ifdef DRTC_ROAD_BENCH
+    // Catch P2's next admitted press between receipt and the native read.
+    // Use a real second ballot, leaving the queue and packet clocks alone.
+    if(hosting&&mission::active&&party_active&&!run_ending&&mission::installed&&
+       getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_BALLOT_QUEUE")){
+        static uint32_t first_epoch,second_epoch;
+        if(ballot.id&&mission::epoch&&peers[0].input_ticks>=430)first_epoch=mission::epoch;
+        auto hero=mission::survivor[1];
+        if(first_epoch==mission::epoch&&second_epoch!=first_epoch&&!ballot.id&&!modal()&&
+           hero&&peers[0].latch.queued[drmission::PressAttack]&&mission::panel::in_mission()){
+            second_epoch=first_epoch;
+            mission::as_player(hero,"mission{ cyoa-leave-location }");
+        }
+    }
+#endif
     log_panel();
     if(getenv("DRTC_TEST_VOTE_CLICKS")&&hosting&&ballot.id){ // tests only: the host's tally as it changes
         static Marks logged{};
