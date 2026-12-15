@@ -1,5 +1,13 @@
 # Where we left off
 
+## Protocol 78 paced entry and converging diagonals
+
+A delayed C3 start had 30 commands outstanding on native input tick 12. Removing the replay limit at once displaced the target by 17 px. Keep pacing long queues for up to 36 input ticks, with the original 12-tick limit on short queues. This changes how quickly the guest catches up after a confirmed input lock. All commands still go to the host.
+
+On a diagonal approach, allow a delayed host anchor outside the tile when the local survivor is aligned and both samples support the same approach within 24 lateral pixels. Preserve the shorter preview range, ordinary host traversal and current protocol. Ignore a zero-frame replica in the bench room marker during ballot recovery.
+
+Use local qualification data per build. Recheck different room layouts and crowd contact. The four-seat loader investigation is still open. Do not distribute these review builds.
+
 ## Protocol 78 guest door previews, local review only
 
 C3 observed one switch with no P2 at the last death and two other wrong destinations on long diagonal approaches. Retire previews when the authoritative living mask reaches zero. Keep the existing spectator transition with a living teammate. Defer extended diagonal camera switches over 250 ms RTT until within ten pixels and aligned with the door. Input intent and host authority remain unchanged. This can make some high-latency approaches wait for the host. The test build traces candidate geometry.

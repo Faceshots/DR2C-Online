@@ -41,7 +41,12 @@ inline bool door_preview_aligned(const DoorIntent &door,uint8_t facing,float x,f
         const float along=vertical?y:x;
         const float tile=16.f*(vertical?door.y:door.x);
         const float gap=facing==0||facing==3?along-(tile+16.f):tile-along;
-        if(gap>10.f||std::abs(local)>=8.f||std::abs(host)>=8.f)return false;
+        if(gap>10.f||std::abs(local)>=8.f)return false;
+        // An older host sample may still be outside the tile while
+        // the current body is already aligned. Only allow that difference
+        // for a converging ray, bounded to 1.5 tiles of lateral travel.
+        if(std::abs(host)>=8.f&&(std::abs(host-local)>24.f||
+            side*local>0.f||side*host>=0.f))return false;
     }
     // Do not hide a deliberate diagonal approach aimed back into the tile.
     if(side*host<0.f&&std::abs(side)>.2f)return true;

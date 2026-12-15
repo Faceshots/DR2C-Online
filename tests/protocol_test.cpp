@@ -1890,6 +1890,31 @@ int main(int argc,char **argv){
                 launch.observe(51448,260,3,34,false,false,false,6,43,true);
                 CHECK(launch.limit==3&&!launch.deferred&&!launch.resume);
             }
+            // C3 house, 450 ms. Starting at tick 103 the long queue
+            // was released in one go even though the actor had barely moved.
+            {
+                OwnPrediction::EntryHold gate;
+                gate.observe(1000,91,0,0,true,true,false,30,27,true);
+                auto legacy=gate,huge=gate;
+                for(unsigned k=1;k<=36;k++){
+                    const uint64_t us=1000+k*16667;
+                    gate.observe(us,91+k,k,k,false,false,false,30,27+k,true);
+                    legacy.observe(us,91+k,k,k,false,false,false,30,27+k,false);
+                    huge.observe(us,91+k,k,k,false,false,false,80,27+k,true);
+                    CHECK(gate.limit==(k<30?k:unsigned(OwnPrediction::Ring)));
+                    CHECK(legacy.limit==(k<12?k:unsigned(OwnPrediction::Ring)));
+                    CHECK(huge.limit==(k<36?k:unsigned(OwnPrediction::Ring)));
+                    if(k==12){
+                        auto quiet=gate,drop=gate,stale=gate;
+                        quiet.observe(us+16667,104,12,12,false,false,false,30,40,true);
+                        drop.observe(us+16667,104,13,14,false,false,false,11,40,true);
+                        stale.observe(us+80000,104,13,14,false,false,false,30,40,true);
+                        CHECK(quiet.limit==OwnPrediction::Ring);
+                        CHECK(drop.limit==OwnPrediction::Ring);
+                        CHECK(stale.limit==OwnPrediction::Ring);
+                    }
+                }
+            }
             // batch-vote10. A swing clock held at 12 across the vote
             // must not let the guest replay movement through the freeze.
             {
@@ -5108,7 +5133,17 @@ int main(int argc,char **argv){
             host.x=47;host.y=105;
             CHECK(!door_preview_aligned(south,2,47.6f,101.2f,-40,120,host,500));
             CHECK(door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
-            host.x=49;CHECK(!door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            host.x=49;CHECK(door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            CHECK(!door_preview_aligned(south,2,46.f,103.f,40,120,host,500));
+            CHECK(!door_preview_aligned(south,2,39.f,103.f,-40,120,host,500));
+            // P2 was already within the tile laterally. The delayed sample
+            // was still approaching from the same side.
+            const DoorIntent east{7,9,16,8,1};
+            host.x=245.63f;host.y=155.87f;
+            CHECK(door_preview_aligned(east,1,255.84f,139.73f,95,-83,host,500));
+            CHECK(!door_preview_aligned(east,1,245.f,139.73f,95,-83,host,500));
+            host.y=168.f;
+            CHECK(!door_preview_aligned(east,1,255.84f,139.73f,95,-83,host,500));
             host.x=168;host.y=201;
             CHECK(!door_preview_aligned(door,1,149.f,201.f,115,-53,host,480));
             CHECK(door_preview_aligned(door,1,149.f,201.f,127,0,host,480));

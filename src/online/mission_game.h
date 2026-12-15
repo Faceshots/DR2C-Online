@@ -4933,7 +4933,9 @@ static void render(){
         cache_room?cache_scene:nearby?replica.staging:cached?patch_scene:replica.shown;
     if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl){ // tests only: when the guest's view changes room
         static int last_room=-1;
-        if(s.header.room!=last_room){char l[96];snprintf(l,sizeof(l),"test: guest view room %d -> %d at %llu (%s)",last_room,
+        // An empty replica during ballot recovery has no room. Do not
+        // report a move outdoors before the next authoritative scene.
+        if(s.header.number&&s.header.room!=last_room){char l[96];snprintf(l,sizeof(l),"test: guest view room %d -> %d at %llu (%s)",last_room,
             s.header.room,(unsigned long long)GetTickCount64(),predicted_room?"guest first":cache_room?"cached":nearby?"preloaded":cached?"patch":"host scene");
             log_line(l);last_room=s.header.room;}
     }

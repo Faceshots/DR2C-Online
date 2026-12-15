@@ -418,12 +418,18 @@ struct OwnPrediction {
                 // A second anchor in one draw can advance both the base
                 // and the replay lead with no intervening guest movement.
                 // Keep the same target tick in that batch. Always include
-                // the latest input and never extend the 12-tick recovery.
+                // the latest input. Keep the 12-tick budget for short queues.
                 const bool burst=pace&&resume&&deferred==0&&steps==local&&now-last<=4000&&
                     advanced==1&&limit>=2&&limit<10&&pending>=4&&pending<=10&&int(limit)<pending;
                 if(burst){--limit;deferred=2;}
                 else limit+=advanced;
-                if((!advanced&&elapsed)||limit+deferred>=12||int(limit)>=pending)limit=Ring;
+                // At 450 ms RTT the first 12 native input ticks can still
+                // leave 30 commands outstanding. Releasing them all on tick
+                // 12 moved the replay target by 17 px in one frame. Pay down
+                // a longer queue at the same cadence, at most 36 ticks in
+                // total. Only pace replay, never trim commands or delay send.
+                const unsigned budget=pace&&pending>12?36u:12u;
+                if((!advanced&&elapsed)||limit+deferred>=budget||int(limit)>=pending)limit=Ring;
             }else limit=Ring;
             local=steps;last=now;world=tick;native=input;ack=seq;
         }
