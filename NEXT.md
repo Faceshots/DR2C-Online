@@ -1,5 +1,11 @@
 # Where we left off
 
+## P78 readiness and recovery grading
+
+- Report every stock window and identify transition predictions separately. The original check ignored natural exhaustion after a refill. The three B4 traces had 87 empty presses and no local shot predictions.
+- Record restoration of progress and fresh control independently of complete press evaluation. Keep the overall gate strict. A recovery camera step over threshold remains visible even with a missing input. Replaying the mixed D5 trace now reports both issues, whereas the camp control passes.
+- Local only. Review-5 bench and production both passed 56,075 native checks, 100,000 malformed and 20,000 structured payloads. 70 Python tests passed. Native VM errors are redacted and flagged even when the process exits normally. Real Steam, audio, and four-way qualification remain open.
+
 ## P78 zombie timing under sparse updates
 
 - C4 recorded 80 active samples beyond one tick, 69 around the start of an attack, plus 93 trailing active poses on idle ticks. Reapply only bounded zombie pose rules from 6bae370, d184196, d243f13, b557343 and cdae042 with their tests and markers. Do not change motion buffering, transport or player input.

@@ -11,6 +11,23 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_recovery_control_does_not_hide_missing_presses_or_camera_steps(self):
+        camera = dict(hold=dict(covered=True, peak_px=3.3), resume=dict(covered=True, peak_px=1))
+        seat = dict(control_restored=True, verified=False, camera=camera)
+        proof = dict(verified=False, restored=True, seats=[seat])
+        self.assertEqual(e.recovery_issues(proof), ['recovery_camera_review', 'recovery_press_review'])
+        seat['duplicate'] = 1
+        self.assertIn('recovery_input_mismatch', e.recovery_issues(proof))
+        seat['duplicate'] = 0
+        seat['orphan'] = 1
+        self.assertIn('recovery_input_mismatch', e.recovery_issues(proof))
+        seat.update(orphan=0, verified=True)
+        camera['hold']['peak_px'] = 1
+        self.assertEqual(e.recovery_issues(proof), [])
+        del camera['hold']
+        self.assertEqual(e.recovery_issues(proof), ['recovery_camera_incomplete'])
+        self.assertEqual(e.recovery_issues(dict(verified=False)), ['no_recovery'])
+
     def test_baseline_avoids_exit_and_flags_repeated_votes(self):
         flag = '2:DRTC_TEST_BASELINE_WALK=1'
         for kind, players, profile, seed, expected in [
@@ -133,6 +150,19 @@ class EnduranceTests(unittest.TestCase):
             e.report(root, [row], 0, 60, 'Stopped on a critical finding', '', 'sample')
             self.assertIn('seat 1 showed zero perks and traits at addon observation 2',
                           (root/'status.txt').read_text())
+
+    def test_native_fault_without_process_exit_is_redacted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root/'dr2c_log_test.txt'
+            log.write_bytes(b'\xf3ERROR: INVALID TYPE (got thing, want tile)\nERROR: not found at private')
+            self.assertEqual(e.first_script_error(root), 'invalid_type')
+            log.write_text('RISKY CODE details')
+            self.assertEqual(e.first_script_error(root), 'risky_code')
+            log.write_text('ERROR: unexpected exception with private details')
+            self.assertEqual(e.first_script_error(root), 'native_error')
+            log.write_text('ERROR: not found at private\nERROR: INVALID TYPE')
+            self.assertEqual(e.first_script_error(root), 'missing_word')
 
     def test_first_native_error_survives_early_stop(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -325,6 +355,25 @@ class EnduranceTests(unittest.TestCase):
             self.assertEqual(row['release'], dict(host_step_px=1, guest_step_px=1, shown_ms=80))
             self.assertNotIn('release', fit(2))
             self.assertNotIn('release', fit(3, (5, 6)))
+
+    def test_second_empty_period_and_transition_are_visible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'anim_log_p1.csv').write_text(
+                'E,100,ranged-ready,1,4,0\nE,900000,ranged-ready,1,0,0\n'
+                'E,2000000,ranged-ready,1,4,0\nE,3000000,ranged-ready,1,0,0\n')
+            guest = root/'anim_log_p2.csv'
+            guest.write_text('E,110,own_swing,1,23,0\nE,920000,press-state,2,23,0\n'
+                             'E,920010,own_swing,1,23,0\nE,1400000,press-state,3,23,0\n'
+                             'E,2500000,own_swing,1,23,0\nE,3400000,press-state,4,23,0\n'
+                             'E,3400010,own_swing,1,23,0\n')
+            issues, result = [], {}
+            e.check_readiness(root, result, issues)
+            self.assertEqual(issues, ['inventory_transition_review', 'check_readiness'])
+            stats = result['readiness']
+            self.assertEqual([w['presses'] for w in stats['windows']], [0, 2, 0, 1])
+            self.assertEqual((stats['dry'], stats['early_empty_predictions']), (1, 1))
+            self.assertEqual(stats['after'], 1)
 
     def test_readiness_window(self):
         with tempfile.TemporaryDirectory() as folder:

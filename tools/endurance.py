@@ -172,7 +172,15 @@ def first_script_error(origin):
     for native in sorted(origin.glob('dr2c_log*.txt')):
         with native.open(errors='ignore') as stream:
             for line in stream:
+                # Game logs can prefix errors with a colour byte. An
+                # interpreter failure can leave the process running.
                 if 'ERROR: not found at' not in line:
+                    if 'ERROR: INVALID TYPE' in line:
+                        return 'invalid_type'
+                    if 'RISKY CODE' in line:
+                        return 'risky_code'
+                    if 'ERROR:' in line:
+                        return 'native_error'
                     continue
                 if '.overlap_id@' in line:
                     return 'overlap'
@@ -251,30 +259,54 @@ def check_readiness(folder, result, issues):
     with (folder/'anim_log_p1.csv').open() as source:
         changes = [(int(row[1]), int(row[4])) for row in csv.reader(source)
                    if len(row) == 6 and row[2] == 'ranged-ready']
-    dry = next((t for t, stock in changes if not stock), None)
-    full = next((t for t, stock in changes if dry and t > dry and stock), None)
-    if not dry or not full:
+    # Multiple empty intervals are possible. In particular the last round
+    # after a refill may run out before a subsequent inventory update.
+    states = []
+    for stamp, stock in changes:
+        if stock < 0 or (states and stamp < states[-1][0]):
+            issues.append('invalid_inventory_trace')
+            return
+        if not states or bool(stock) != states[-1][1]:
+            states.append((stamp, bool(stock)))
+    if len(states) < 3 or not states[0][1]:
         issues.append('missing_inventory_change')
         return
-    counters = dict(before=0, dry=0, after=0, empty_presses=0)
+    counters = dict(before=0, dry=0, after=0, empty_presses=0,
+                    early_empty_presses=0, early_empty_predictions=0)
+    windows = [dict(loaded=loaded, presses=0, predictions=0) for _, loaded in states]
+    import bisect
+    stamps = [t for t, _ in states]
     with (folder/'anim_log_p2.csv').open() as source:
         for row in csv.reader(source):
-            if len(row) != 6 or row[2] not in ('press-state','own_swing'):
+            if len(row) != 6 or row[2] not in ('press-state', 'own_swing'):
                 continue
-            time_us = int(row[1])
-            if dry+300000 <= time_us < full:
-                if row[2] == 'press-state':
-                    counters['empty_presses'] += 1
-                elif int(row[3]):
-                    counters['dry'] += 1
-            elif row[2] == 'own_swing' and int(row[3]):
-                if time_us < dry:
+            t = int(row[1])
+            i = bisect.bisect_right(stamps, t)-1
+            if i < 0:
+                continue
+            press = row[2] == 'press-state'
+            if not press and not int(row[3]):
+                continue
+            window = windows[i]
+            window['presses' if press else 'predictions'] += 1
+            early = t-stamps[i] < 300000
+            if not window['loaded']:
+                if early:
+                    counters['early_empty_presses' if press else 'early_empty_predictions'] += 1
+                else:
+                    counters['empty_presses' if press else 'dry'] += 1
+            elif not press:
+                if not i:
                     counters['before'] += 1
-                elif time_us >= full+300000:
+                elif not early:
                     counters['after'] += 1
-    result['readiness'] = counters
+    result['readiness'] = dict(counters, windows=windows)
+    if counters['early_empty_predictions']:
+        issues.append('inventory_transition_review')
     if counters['dry'] or not all(counters[k] for k in ('before', 'after', 'empty_presses')):
         issues.append('check_readiness')
+    elif not windows[1]['presses'] or not windows[2]['predictions']:
+        issues.append('readiness_window_missing')
 
 
 def combat_coverage(folder, result, issues):
@@ -428,6 +460,26 @@ def recovery_camera(cameras, epoch, room, cut_ms, end_ms):
     return metrics
 
 
+def recovery_issues(proof):
+    """Keep the overall gate strict while distinguishing a restore from later actions."""
+    flags = []
+    if not proof.get('restored'):
+        flags.append('no_recovery')
+    for seat in proof.get('seats', []):
+        if seat.get('control_restored') and not seat['verified']:
+            flags.append('recovery_press_review')
+        if seat.get('duplicate') or seat.get('orphan'):
+            flags.append('recovery_input_mismatch')
+        windows = seat.get('camera', {})
+        if not windows and not seat.get('control_restored'):
+            continue
+        if any(not windows.get(key, {}).get('covered') for key in ('hold', 'resume')):
+            flags.append('recovery_camera_incomplete')
+        if any((w.get('peak_px') or 0) > 3 for w in windows.values()):
+            flags.append('recovery_camera_review')
+    return sorted(set(flags))
+
+
 def recovery_proof(folder, players):
     """One scripted P2 interruption. Connection sequence numbers can restart."""
     def log(n):
@@ -558,10 +610,13 @@ def recovery_proof(folder, players):
             else:
                 seen.add(candidates[0])
         result.update(presses=len(presses), evaluated=len(seen), duplicate=duplicate, orphan=orphan)
-        result['verified'] = bool(seen and len(seen) == len(presses) and not orphan and not duplicate and
-                                  -16 <= result['first_apply_ms'] <= 2000)
-    proof['verified'] = (all(x['verified'] for x in proof['seats']) and
-                         sorted(x['seat'] for x in proof['seats']) == list(range(1, players)))
+        result['control_restored'] = -16 <= result['first_apply_ms'] <= 2000
+        result['verified'] = bool(result['control_restored'] and seen and len(seen) == len(presses)
+                                  and not orphan and not duplicate)
+    seats = proof['seats']
+    proof['restored'] = (all(x.get('control_restored') for x in seats) and
+                         sorted(x['seat'] for x in seats) == list(range(1, players)))
+    proof['verified'] = bool(proof['restored'] and all(x['verified'] for x in seats))
     return proof
 
 
@@ -871,15 +926,7 @@ def inspect(folder, result):
                 result['recovery_proof'] = dict(verified=False)
                 issues.append('trace_incomplete')
             proof = result['recovery_proof']
-            if not proof['verified']:
-                issues.append('no_recovery')
-            else:
-                for seat in proof['seats']:
-                    windows = seat['camera'].values()
-                    if any(not w['covered'] for w in windows):
-                        issues.append('recovery_camera_incomplete')
-                    if any((w['peak_px'] or 0) > 3 for w in windows):
-                        issues.append('recovery_camera_review')
+            issues.extend(recovery_issues(proof))
         if kind == 'crowd' and not any_guest('cues'):
             issues.append('no_cues')
         if kind == 'readiness':
