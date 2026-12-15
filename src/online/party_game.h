@@ -647,10 +647,11 @@ static int title_exit_sign_button(void *ptr,int event){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         const float native=*(const float*)0x4d14ac;
         const bool hovered=FN(0x478f80,int,void*)(b)!=0;
-        const float scale=native*1.05f*1.25f*(hovered?1.07f:1.f);
+        const float road_scale=native*1.05f;
+        const float scale=road_scale*drexit::sign_scale*(hovered?drexit::hover_scale:1.f);
         auto *t=(double*)0x4d10c0;
         t[0]=*(const float*)(b+16);
-        t[1]=*(const float*)(b+20)+4.f*1.25f*native*1.05f-(hovered?1.5f*native:0.f);
+        t[1]=*(const float*)(b+20)+road_scale*(drexit::board_offset-(hovered?drexit::hover_lift:0.f));
         t[3]=t[4]=scale;
         FN(0x409c60,void,double)(0.);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);

@@ -816,8 +816,8 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
             const auto g=drexit::layout(sw,sh,road_scale/1.05f,float(y_off));
             const bool hovered=FN(0x478f80,int,void*)(title_exit_button)!=0;
-            const float scale=road_scale*g.sign_scale*(hovered?1.07f:1.f);
-            const float lift=hovered?1.5f*road_scale:0.f;
+            const float scale=road_scale*g.sign_scale*(hovered?drexit::hover_scale:1.f);
+            const float lift=hovered?drexit::hover_lift*road_scale:0.f;
             auto *t=(double*)0x4d10c0;
             t[0]=g.scene_x*road_scale;
             t[1]=g.scene_y*road_scale-lift;

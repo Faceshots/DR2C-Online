@@ -1,5 +1,15 @@
 # Where we left off
 
+## Protocol 78 | larger title EXIT and reconnect vote evidence
+
+The title sign uses 1.75 scale instead of 1.25. The eight-unit right gutter stays fixed. The sign sits ten road units higher so the tallest bushes leave its lettering visible. The fallback draw path and normal layer share the scale, center offset and hover settings. The stationary click target covers the board. No wire changes.
+
+The first title check used the prior production DLL. Supply -Dll explicitly when testing an alternate build. Two fresh muted copies with the new DLL showed the complete lettering in 43 frames at 1024 by 576. Geometry checks cover five window sizes. A physical click and controller navigation remain untested. Both builds passed 56,277 native checks, 100,000 malformed and 20,000 structured inputs. Production was staged separately and generated tracked files were restored.
+
+D5 with host-only DRTC_TEST_VOTE_EDGE confirmed the host declined one input during LEAVING. The guest sent it about 120 ms after the host opened the ballot and 192 ms before the guest logged the prompt. No prediction opened for that press. On reconnect the guest kept the ballot through the countdown. The host saw both changes and the first scene match followed prompt dismissal by 15 ms. The older recovery criterion still requires a match before countdown. Do not treat this as a full recovery pass. Keep input IDs separate across reconnect. Earlier traces without a host disposition remain inconclusive.
+
+Next check physical exit triggers and trunk accounting. Preserve the four-seat hold until the historical loader failure is understood. No release or real Steam run.
+
 ## Protocol 78 follow-up | split exits and the next stop
 
 Local work on moki/p78-exit-coverage follows the two qualification pushes. The player build and protocol are unchanged. Keep distribution on hold.

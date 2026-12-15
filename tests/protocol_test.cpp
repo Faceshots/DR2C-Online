@@ -1,3 +1,4 @@
+#include <array>
 #include "../src/online/protocol.h"
 #include "../src/online/light_governor.h"
 #include "../src/online/content.h"
@@ -5706,12 +5707,22 @@ int main(int argc,char **argv){
         const auto bad=drexit::layout(0.f,427.f,2.f);
         CHECK(bad.box_w==0.f&&bad.box_h==0.f);
         const auto g640=drexit::layout(640.f,427.f,2.f);
-        CHECK(g640.sign_scale==1.25f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
+        CHECK(g640.sign_scale==1.75f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
         CHECK(g640.box_w>.08f&&g640.box_w<.25f&&g640.box_h>.06f&&g640.box_h<.20f);
         const auto g1080=drexit::layout(1920.f,1080.f,4.f);
         CHECK(g1080.box_x>.85f&&g1080.box_x<.98f&&g1080.box_y>.665f&&g1080.box_y<.85f);
         const auto g_ovr=drexit::layout(640.f,427.f,2.f,110.f);
-        CHECK(g_ovr.scene_y==146.f);
+        CHECK(g_ovr.scene_y==136.f);
+        for(auto whs:{std::array<float,3>{640,427,2},{1024,576,2},{1280,720,3},{1920,1080,4},{3440,1440,5}}){
+            const float w=whs[0],h=whs[1],native=whs[2],road=native*1.05f;
+            const auto g=drexit::layout(w,h,native);
+            CHECK(std::abs(g.box_w*w-56.f*road)<.001f);
+            CHECK(std::abs(g.box_h*h-38.5f*road)<.001f);
+            CHECK(std::abs((1.f-g.box_x-g.box_w*.5f)*w-8.f*road)<.001f);
+            CHECK(std::abs(g.box_y*h+drexit::board_offset*road-g.scene_y*road)<.001f);
+            CHECK(g.box_x+g.box_w*drexit::hover_scale*.5f<1.f);
+            CHECK(g.box_y-g.box_h*.5f>.5f&&g.box_y+g.box_h*.5f<1.f);
+        }
         CHECK(drpaint::flight_u(0.f)==0.f&&drpaint::flight_u(1.f)==1.f&&drpaint::flight_u(.5f)<.5f);
         const auto s0=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,0.f);
         const auto sm=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,.5f);
