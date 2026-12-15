@@ -1,5 +1,6 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker, [switch]$SendClock)
+# SendClock uses the separate same-PC fake built by tests/fake_steam/build_clock.py.
 # FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
@@ -27,12 +28,44 @@ foreach ($scriptText in @($HostEval, $GuestEval, $Env)) {
         throw 'Unsafe forced mission summary. Use DRTC_TEST_WALK_OUT=1 on both fake Steam clients or depart through the car menu.'
     }
 }
+# Native interpreter and collection errors may precede online registration.
+# Stop on an empty perk AND trait table in the isolated reference pack even
+# if the online DLL never got far enough to report a failed dictionary.
+function Test-SeatScriptFailure([string]$seatRoot) {
+    if (-not (Test-Path -LiteralPath $seatRoot -PathType Container)) { return $false }
+    $log = Join-Path $seatRoot 'online.log'
+    if ((Test-Path -LiteralPath $log -PathType Leaf) -and
+        (Select-String -LiteralPath $log -SimpleMatch -Pattern 'Online disabled: incomplete game scripts','DEATH ERROR','test: native access fault','test: guest fault ' -Quiet -ErrorAction SilentlyContinue)) {
+        return $true
+    }
+    $native = Get-ChildItem -LiteralPath $seatRoot -File -Filter 'dr2c_log*.txt' -ErrorAction SilentlyContinue
+    if ($native | Select-String -SimpleMatch 'ERROR: not found at' -Quiet -ErrorAction SilentlyContinue) {
+        return $true
+    }
+    $addon = Join-Path $seatRoot 'dr-rare-unlocks.log'
+    if ((Test-Path -LiteralPath $addon -PathType Leaf) -and
+        (Select-String -LiteralPath $addon -Pattern 'Collection ready: [0-9]+ rare characters, 0 perks, 0 traits' -Quiet -ErrorAction SilentlyContinue)) {
+        return $true
+    }
+    return $false
+}
 # Own the sandbox before touching any cache or profile. Windows releases
 # the exclusive handle even if the test runner itself is interrupted.
 $runLock = [IO.File]::Open((Join-Path $Root 'two-copies.lock'),[IO.FileMode]::OpenOrCreate,
                           [IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
+if ($IsolateSeats) {
+    for ($n = 1; $n -le [Math]::Min(4, $Players); $n++) {
+        $prior = Join-Path $Root "profile_$n\.madgarden\DR2C"
+        if (Test-SeatScriptFailure $prior) {
+            throw "Isolated seat $n has a failure marker. Preserve this sandbox and use a new copy."
+        }
+    }
+}
 $repo = Split-Path -Parent $PSScriptRoot
+if ($SendClock -and -not $IsolateSeats) { throw 'SendClock requires isolated seats.' }
+$fakeDLL = Join-Path $repo 'target/fake_steam/steam_api.dll'
+if ($SendClock) { $fakeDLL = Join-Path $repo 'target/fake_steam/send-clock/steam_api.dll' }
 $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
 $game = $state.Game
@@ -41,7 +74,7 @@ if (-not $Dll) { $Dll = Join-Path $repo 'Online Mod\overlay\dr_online.dll' }
 Copy-Item $Dll (Join-Path $game 'dr_online.dll') -Force
 $realApi = Join-Path $game 'steam_api_real.dll'
 if (-not (Test-Path $realApi)) { Copy-Item (Join-Path $game 'steam_api.dll') $realApi }
-Copy-Item (Join-Path $repo 'target\fake_steam\steam_api.dll') (Join-Path $game 'steam_api.dll') -Force
+Copy-Item -LiteralPath $fakeDLL -Destination (Join-Path $game 'steam_api.dll') -Force
 Get-ChildItem $game -Filter 'fake_steam_*.log' | Remove-Item
 [IO.File]::WriteAllText((Join-Path $game 'deathforth\mods\display.df'), "0 fullscreen`n", [Text.Encoding]::ASCII)
 $shotPrefix = ''
@@ -60,9 +93,10 @@ function Get-SeatSteamDigest([string]$file) {
 }
 if ($IsolateSeats -and ($Players -lt 1 -or $Players -gt 4 -or
     (Get-SeatSteamDigest (Join-Path $game 'steam_api.dll')) -ne
-    (Get-SeatSteamDigest (Join-Path $repo 'target/fake_steam/steam_api.dll')))) {
+    (Get-SeatSteamDigest $fakeDLL))) {
     throw 'Isolated seats require one to four fake Steam clients.'
 }
+$admissionSignal = $null
 $launches = @()
 $procs = @()
 $metrics = @()
@@ -116,6 +150,15 @@ for ($n = 1; $n -le $Players; $n++) {
     if ($n -gt 1 -and $GuestEval) { $ev['DRTC_TEST_EVAL'] = $GuestEval }
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
     if ($Background) { $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden }
+    if ($IsolateSeats -and $n -eq 1 -and $ev['DRTC_TEST_EXPECT_PLAYERS']) {
+        if ($NoHost -or $ev['DRTC_TEST_EXPECT_PLAYERS'] -ne "$Players" -or $Players -lt 2) {
+            throw 'Invalid expected client count'
+        }
+        $token = "seats-ready-$RunMarker"
+        $admissionSignal = Join-Path $seatGame $token
+        if (Test-Path -LiteralPath $admissionSignal) { throw 'Stale startup signal' }
+        $ev['DRTC_TEST_SEAT_BARRIER'] = $token
+    }
     $launches += $psi
 }
 try {
@@ -128,7 +171,7 @@ try {
     # dictionary. Check each isolated copy against its prepared game first.
     # Fail closed on any failure. Never recycle a failed profile or retry it.
     if ($IsolateSeats) {
-        foreach ($relative in @('deathforth\boot.df','deathforth\charmisc.df','deathforth\weapondef.df',
+        foreach ($relative in @('deathforth\boot.df','deathforth\locals.df','deathforth\charmisc.df','deathforth\weapondef.df',
                                 'deathforth\weapondef\Sycamore_workbench.df','deathforth\mods\online.df',
                                 'deathforth\mods\party.df','dr_online.dll','steam_api.dll')) {
             $source = Join-Path $game $relative
@@ -150,11 +193,7 @@ try {
                 if ($procs[-1].HasExited -or $clock.Elapsed.TotalSeconds -ge 40) { throw 'Incomplete client startup' }
                 Start-Sleep -Milliseconds 100
                 $boot = Get-Content -LiteralPath (Join-Path $seatRoot 'online.log') -Raw -ErrorAction SilentlyContinue
-                if ($boot -match 'incomplete game scripts|DEATH ERROR|native access fault') { throw 'Client failed startup' }
-                $nativeLogs = Get-ChildItem -LiteralPath $seatRoot -Filter 'dr2c_log*.txt'
-                if ($nativeLogs | Select-String -SimpleMatch 'ERROR: not found at' -Quiet -ErrorAction SilentlyContinue) {
-                    throw 'Interpreter error before admission'
-                }
+                if (Test-SeatScriptFailure $seatRoot) { throw 'Client failure before admission' }
             } until ($boot -match 'Steam ready')
         } else {
             Start-Sleep -Milliseconds 1500
@@ -209,11 +248,16 @@ Place-Copies
 $testFailures = @()
 if ($IsolateSeats) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    $hostLog = Join-Path $Root 'profile_1\.madgarden\DR2C\online.log'
+    $signalled = $false
     while ($true) {
         $ready = 0
         for ($idx = 0; $idx -lt $Players; $idx++) {
             $seatLog = Join-Path $Root "profile_$($idx+1)\.madgarden\DR2C\online.log"
             if ($procs[$idx].HasExited) { $testFailures += 'Early exit during startup'; break }
+            if (Test-SeatScriptFailure (Split-Path -Parent $seatLog)) {
+                $testFailures += "Copy $($idx+1) failed during admission"; break
+            }
             if (-not (Test-Path -LiteralPath $seatLog)) { continue }
             $boot = Get-Content -LiteralPath $seatLog -Raw -ErrorAction SilentlyContinue
             if ($boot -match 'incomplete game scripts|native access fault|DEATH ERROR|admission timeout') {
@@ -221,7 +265,19 @@ if ($IsolateSeats) {
             }
             if ($boot -match 'Steam ready') { $ready++ }
         }
-        if ($testFailures.Count -or $ready -eq $Players) { break }
+        if ($testFailures.Count) { break }
+        if ($ready -eq $Players) {
+            if (-not $admissionSignal) { break }
+            if (-not $signalled) {
+                try { [IO.File]::WriteAllText($admissionSignal, 'ready') }
+                catch { $testFailures += 'Failed to signal admission'; break }
+                $signalled = $true
+                $clock.Restart()
+            }
+            # The scripted mission clock begins at admission. Do not charge
+            # startup or lobby negotiation against requested game time.
+            if (Select-String -LiteralPath $hostLog -SimpleMatch 'test: all expected guests ready' -Quiet) { break }
+        }
         if ($clock.Elapsed.TotalSeconds -ge 45) { $testFailures += 'Client startup timed out'; break }
         Start-Sleep -Milliseconds 150
     }
@@ -229,6 +285,16 @@ if ($IsolateSeats) {
 $t = 0
 while (-not $testFailures.Count -and $t -lt $Seconds) {
     Start-Sleep -Seconds 1; $t++
+    if ($IsolateSeats) {
+        for ($idx = 0; $idx -lt $Players; $idx++) {
+            $seatRoot = Join-Path $Root "profile_$($idx+1)\.madgarden\DR2C"
+            if (Test-SeatScriptFailure $seatRoot) {
+                $testFailures += "Copy $($idx+1) reported a failure after admission"
+                break
+            }
+        }
+        if ($testFailures.Count) { break }
+    }
     if ($MeasureResources -and ($t -eq 1 -or ($t % 5) -eq 0 -or $t -eq $Seconds)) {
         for ($idx = 0; $idx -lt $procs.Count; $idx++) {
             $process = $procs[$idx]
@@ -247,8 +313,15 @@ while (-not $testFailures.Count -and $t -lt $Seconds) {
         $proc = $procs[$k.Player - 1]; $proc.Refresh(); [TwoSnap]::Key($proc.MainWindowHandle, $code)
     }
 }
-for ($i = 0; $i -lt $procs.Count; $i++) {
+# End guest capture first. Killing the host first lets guests keep drawing
+# after the last recorded host tick. The host animation log flushes every
+# 50 ms. Allow it two intervals to finish writing already-sent samples.
+for ($i = $procs.Count - 1; $i -ge 0; $i--) {
     $p = $procs[$i]
+    if ($i -eq 0 -and -not $NoHost -and -not $testFailures.Count -and
+        $Env -match '(?:^|;)1:DRTC_TEST_ANIM_LOG=1(?:;|$)') {
+        Start-Sleep -Milliseconds 100
+    }
     if ($p.HasExited) {
         $testFailures += "Copy $($i+1) exited early with code $($p.ExitCode)"
     } else {
@@ -280,7 +353,9 @@ for ($n = 1; $n -le $Players; $n++) {
 if ($FailOnCrash) {
     for ($n = 1; $n -le $Players; $n++) {
         $log = Join-Path $Root "profile_$n\.madgarden\DR2C\online.log"
-        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+        if ($IsolateSeats -and (Test-SeatScriptFailure (Split-Path -Parent $log))) {
+            $testFailures += "Copy $n reported an isolated game failure"
+        } elseif (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
             $testFailures += "Copy $n produced no log"
         } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault','test: guest fault ','Online disabled: incomplete game scripts','admission timeout, start cancelled' -Quiet) {
             $testFailures += "Copy $n reported a native failure"
