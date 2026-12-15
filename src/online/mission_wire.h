@@ -652,6 +652,20 @@ inline bool streamed_change(Actor old,const Actor &a){
     if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
     return !memcmp(&old,&a,sizeof(a));
 }
+// ActorMotion updates the renderer, but own movement collides with the
+// committed scene. Refresh a nearby pushed prop before its old box can
+// straddle the player. Compare against the last reliable box so small
+// movements accumulate. Include props moving both into and out of reach.
+inline bool refresh_blocker(const Actor &old,const Actor &a,uint8_t room,float x,float y){
+    if(!prop_blocks(a)||a.room!=room)return false;
+    const int dx=int(a.x)-old.x,dy=int(a.y)-old.y;
+    if(std::abs(dx)<=2&&std::abs(dy)<=2&&dx*dx+dy*dy<=4)return false;
+    const auto near_player=[&](const Actor &v){
+        const float cx=(v.x+int8_t(v.upper))*.25f;
+        return std::abs(cx-x)<=v.seat*.5f+32.f&&std::abs(v.y*.25f-y)<=v.aim_angle*.1f+32.f;
+    };
+    return near_player(old)||near_player(a);
+}
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;

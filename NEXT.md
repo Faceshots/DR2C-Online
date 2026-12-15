@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 78 review 5 of 6, furniture
+
+Refresh nearby moving obstacles in the guest collision view. Track the carrier and flight on the host timeline and distinguish a throw from an attack cue. Verify with a real in-game pickup, release and impact in separate rooms.
+
 ## Protocol 78 review 4 of 6, reconnect view
 
 Hold a complete guest scene through recovery. Clear pre-resume movement when fresh control returns. Check the five-second countdown and the original seat, survivor and progress before crediting recovery.

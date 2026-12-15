@@ -53,6 +53,8 @@ int main(int argc,char **argv){
         CHECK(!cue_ready(true,true,0,1,false)&&!cue_ready(true,true,0,55,false));
         CHECK(!cue_ready(true,true,4,0,false)&&!cue_ready(true,false,0,0,false)&&!cue_ready(false,true,0,0,false));
         CHECK(!cue_ready(true,true,0,0,true));
+        CHECK(!cue_ready(true,true,0,0,false,true));
+        CHECK(cue_ready(true,true,0,0,false,false));
         CHECK(!cue_ready(true,false,0,0,true));
         // scope-vote100. First motion after leave ballot, native 333,
         // ack 282. Inputs 304 and 305 have yet to be consumed.
@@ -2522,6 +2524,63 @@ int main(int argc,char **argv){
         CHECK(body3==50&&valid_actor_motion(am,body3));
         {auto bad=am;bad.poses[0].phase=62;CHECK(!valid_actor_motion(bad,body3));}
         CHECK(attack_phase(0)==1&&attack_phase(61)==0&&attack_phase(-1)==0);
+        {
+            CarrierHistory history;
+            Actor hero{};hero.kind=1;hero.id=7;hero.seat=1;hero.room=2;hero.generation=9;
+            PlayerMotion m{};m.epoch=1;m.room=2;m.mask=2;m.own.flags=OwnPresent|OwnCarrying;
+            RenderPose pose{};pose.prop_left=10;pose.prop_right=12;pose.prop_alpha=.25f;
+            float x=14,y=18;
+            auto push=[&](uint32_t tick,int x,uint64_t us){
+                m.tick=tick;m.positions[1]={int16_t(x),80,0};history.observe(m,&hero,us);
+            };
+            push(10,40,100);push(12,48,33100);push(13,56,50100);
+            CHECK(history.sample(1,hero,pose,x,y)&&x==10.5f&&y==20.f);
+            CHECK(!history.sample(2,hero,pose,x,y));
+            ++hero.generation;CHECK(!history.sample(1,hero,pose,x,y));--hero.generation;
+            pose.prop_right=11;CHECK(!history.sample(1,hero,pose,x,y)&&x==10.5f);
+            pose.prop_right=12;push(13,56,52000);CHECK(history.count==3);
+            push(17,56,97000);CHECK(!history.sample(1,hero,pose,x,y));
+            push(18,80,198000);CHECK(history.count==1);
+            m.own.flags=OwnPresent;push(19,80,210000);CHECK(!history.count);
+            CHECK(history.released&&history.released_tick==19);
+            push(20,80,220000);CHECK(history.released&&history.released_tick==19);
+            // Stream has a held sample then three airborne ticks. The
+            // reliable scene first describes the second airborne tick.
+            Scene scene{};auto &h=scene.header;
+            h.epoch=1;h.room=2;h.number=12;h.seat=1;h.count=1;h.tick=20;
+            auto &prop=scene.actors[0];prop.kind=3;prop.room=2;prop.id=42;prop.generation=4;
+            prop.x=200;prop.y=312;prop.z=-73;
+            RemoteInterpolation::Entry held{};
+            held.carrier=7;held.carrier_generation=9;held.kind=3;held.generation=4;held.room=2;
+            held.motion_at=249;held.motion_frame=12;
+            for(int k=-2;k<=1;++k)
+                RemoteInterpolation::add_pose(held,{200,int16_t(312-4*k),int16_t(-73-k),
+                    RemoteInterpolation::NoAnim,uint64_t(232+17*k),uint32_t(20+k)});
+            static RemoteInterpolation clock;
+            clock.reset();clock.last_frame=11;clock.room=2;clock.epoch=1;clock.seat=1;clock.spectator=h.spectator;
+            clock.entries[42]=held;clock.commit(scene,245,&history);
+            auto &entry=clock.entries[42];
+            CHECK(!entry.carrier&&!entry.carrier_generation&&entry.count==3&&entry.poses[0].tick==19);
+            CHECK(clock.sample(prop,245,30).y==316&&clock.sample(prop,262,30).y==312);
+            CHECK(clock.sample(prop,279,30).y==308);
+            auto keep=[&](RemoteInterpolation::Entry &e){return RemoteInterpolation::keep_release(e,prop,h,245,&history);};
+            auto trial=held;trial.poses[2].x++;CHECK(!keep(trial));
+            trial=held;trial.generation++;CHECK(!keep(trial));
+            trial=held;trial.poses[3].z=0;CHECK(!keep(trial));
+            trial=held;trial.poses[3].tick++;CHECK(!keep(trial));
+            trial=held;trial.motion_frame--;CHECK(!keep(trial));
+            trial=held;CHECK(!RemoteInterpolation::keep_release(trial,prop,h,350,&history));
+            trial=held;trial.carrier_generation++;CHECK(keep(trial)&&trial.count==2&&trial.poses[0].tick==20);
+            trial=held;trial.poses[1].z=0;CHECK(keep(trial)&&trial.count==2);
+            trial=held;CHECK(RemoteInterpolation::keep_release(trial,prop,h,245,nullptr)&&trial.count==2);
+            trial=held;prop.z=0;CHECK(!keep(trial));prop.z=-73;
+            m.own.flags|=OwnCarrying;push(0xffffffffu,40,220000);push(0,44,236667);
+            CHECK(!history.released);
+            pose.prop_left=0xffffffffu;pose.prop_right=0;
+            CHECK(history.sample(1,hero,pose,x,y)&&x==10.25f);
+            x=60;CHECK(!history.sample(1,hero,pose,x,y)&&x==60);
+            history.observe(m,nullptr,237000);CHECK(!history.count);
+        }
         RemoteInterpolation::Pose a{},b{};
         a.tick=0xfffffffeu;b.tick=1;a.phase=41;b.phase=38;
         CHECK(RemoteInterpolation::phase_at(a,b,0)==39);
@@ -2667,6 +2726,32 @@ int main(int argc,char **argv){
         view.header.number++;render.commit(view,1050);
         CHECK(render.entries[2].poses[render.entries[2].count-1].z==40);
         auto changed=prop;changed.z=50;CHECK(streamed_change(prop,changed));
+        {
+            Actor box=prop;box.pose=PropBlocker;box.x=882;box.y=754;encode_hit_box(box,6.f,7.5f);
+            Actor next=box;
+            next.x+=2;
+            CHECK(streamed_change(box,next)&&!refresh_blocker(box,next,0,220,188));
+            next.y++;
+            CHECK(refresh_blocker(box,next,0,220,188));
+            // Before the fix a pushed chair stayed at x=220.5 while the
+            // native centre reached 230.63. At tick 579, replay flipped sides.
+            next.x=922;next.y=754;
+            CHECK(streamed_change(box,next)&&refresh_blocker(box,next,0,220,188));
+            CHECK(!refresh_blocker(box,next,1,220,188));
+            CHECK(refresh_blocker(box,next,0,220,228)); // 32 px from the lower edge
+            CHECK(!refresh_blocker(box,next,0,220,228.25f));
+            CHECK(refresh_blocker(box,next,0,183,188));
+            CHECK(refresh_blocker(next,box,0,183,188));
+            CHECK(!refresh_blocker(box,next,0,180,188));
+            box.upper=next.upper=uint8_t(-16);
+            CHECK(refresh_blocker(box,next,0,180,188));
+            next.pose=0;
+            CHECK(!refresh_blocker(box,next,0,220,188));
+            next.pose=PropBlocker|PropNotMelee;
+            CHECK(refresh_blocker(box,next,0,220,188));
+            next.kind=2;
+            CHECK(!refresh_blocker(box,next,0,220,188));
+        }
         {
             auto airborne=prop;airborne.z=-4;
             CHECK(!streamed_change(prop,airborne)&&!streamed_change(airborne,prop));

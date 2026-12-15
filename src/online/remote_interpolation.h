@@ -19,9 +19,66 @@ struct RenderPose {
     // RemotePlayerInterp only: the teammate's animation at the drawn time (one clock with its body).
     bool anim=false;
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
+    uint32_t prop_left=0,prop_right=0;
+    float prop_alpha=0;
 };
 // PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
 struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; WeaponPose wield{}; PlayerAction action{}; };
+// A carried prop uses delayed ActorMotion while the local carrier is predicted.
+// Subtract the carrier at the prop's sample time, not its newest network pose.
+// Only exact, recent samples can replace the usual latest-position fallback.
+struct CarrierHistory {
+    struct Point { uint32_t tick=0; Position p{}; };
+    Point samples[8]{};
+    uint32_t epoch=0,generation=0;
+    uint16_t id=0;
+    uint8_t room=0,seat=0;
+    unsigned count=0;
+    uint64_t last_us=0;
+    uint32_t released_tick=0;
+    bool released=false;
+    bool matches(uint32_t ep,const Actor &a)const{
+        return epoch==ep&&room==a.room&&seat==a.seat&&id==a.id&&generation==a.generation;
+    }
+    void observe(const PlayerMotion &m,const Actor *owner,uint64_t now){
+        if(!owner||owner->seat>=4||owner->room!=m.room||!(m.mask&(1u<<owner->seat))||
+           !(m.own.flags&OwnPresent)){
+            count=0;released=false;return;
+        }
+        if(!matches(m.epoch,*owner)||now<last_us||now-last_us>100000||
+           (count&&m.tick-samples[0].tick>6)){
+            count=0;released=false;
+        }
+        if(!(m.own.flags&OwnCarrying)){
+            if(count&&m.tick!=samples[0].tick){
+                released_tick=m.tick;released=true;last_us=now;
+            }
+            count=0;return;
+        }
+        released=false;
+        epoch=m.epoch;generation=owner->generation;id=owner->id;
+        room=m.room;seat=owner->seat;last_us=now;
+        if(!count||m.tick!=samples[0].tick){
+            count=std::min(count+1,8u);
+            for(unsigned i=count-1;i;i--)samples[i]=samples[i-1];
+        }
+        samples[0]={m.tick,m.positions[seat]};
+    }
+    bool sample(uint32_t ep,const Actor &owner,const RenderPose &pose,float &x,float &y)const{
+        if(!count||!matches(ep,owner)||pose.prop_right-pose.prop_left>6||
+           samples[0].tick-pose.prop_left>6)return false;
+        const Position *a=nullptr,*b=nullptr;
+        for(unsigned i=0;i<count;++i){
+            if(samples[i].tick==pose.prop_left)a=&samples[i].p;
+            if(samples[i].tick==pose.prop_right)b=&samples[i].p;
+        }
+        if(!a||!b)return false;
+        const auto u=pose.prop_alpha;
+        const float px=(a->x+(b->x-a->x)*u)*.25f,py=(a->y+(b->y-a->y)*u)*.25f;
+        if(std::abs(px-x)>8.f||std::abs(py-y)>8.f)return false;
+        x=px;y=py;return true;
+    }
+};
 struct CarWheelPlayback {
     uint32_t epoch=0,generation=0;
     uint16_t id=0;
@@ -253,7 +310,41 @@ struct RemoteInterpolation {
         return true;
     }
 
-    void commit(const Scene &scene,uint64_t now){
+    // The reliable detach may arrive a tick into flight. Keep the motion
+    // clock only if an airborne sample agrees exactly with that scene.
+    // Never interpolate from the old held pose into a launch.
+    static bool keep_release(Entry &e,const Actor &a,const Frame &h,uint64_t now,const CarrierHistory *owner){
+        if(!e.carrier||a.carrier||a.kind!=3||e.kind!=3||a.step||a.pose||a.z>=0||
+           e.generation!=a.generation||e.room!=a.room||!e.motion_at||e.motion_frame<h.number||
+           now>e.motion_at+100||e.motion_at>now+40)return false;
+        unsigned first=e.count;
+        for(unsigned i=0;i<e.count;++i){
+            const auto &p=e.poses[i];
+            if(p.tick==h.tick&&p.x==a.x&&p.y==a.y&&p.z==a.z)first=i;
+        }
+        if(first==e.count)return false;
+        // Only the local player's matching PlayerMotion can independently
+        // confirm that the preceding tick was already free.
+        if(first&&owner&&owner->released&&owner->epoch==h.epoch&&owner->room==h.room&&
+           owner->seat==h.seat&&owner->id==e.carrier&&owner->generation==e.carrier_generation&&
+           now>=owner->last_us/1000&&now-owner->last_us/1000<=100&&
+           h.tick-owner->released_tick==1){
+            const auto &p=e.poses[first-1];
+            if(p.tick==owner->released_tick&&p.z<0&&p.at<e.poses[first].at&&
+               e.poses[first].at-p.at<=40&&now<=p.at+100)--first;
+        }
+        for(unsigned i=first;i<e.count;++i){
+            const auto &p=e.poses[i];
+            if(p.anim!=NoAnim||p.z>=0||now>p.at+100)return false;
+            if(i>first&&(p.tick-e.poses[i-1].tick!=1||p.at<=e.poses[i-1].at||
+                         p.at-e.poses[i-1].at>40))return false;
+        }
+        e.count-=first;
+        memmove(e.poses,e.poses+first,e.count*sizeof(Pose));
+        e.carrier=0;e.carrier_generation=0;
+        return true;
+    }
+    void commit(const Scene &scene,uint64_t now,const CarrierHistory *owner=nullptr){
         const Frame &h=scene.header;
         if(!h.number)return;
         if(h.number==last_frame&&h.epoch==epoch&&h.room==room&&h.seat==seat&&h.spectator==spectator)return;
@@ -294,6 +385,7 @@ struct RemoteInterpolation {
                     continue;
                 }
             }
+            if(!discontinuous&&keep_release(e,a,h,now,owner))continue;
             e={};
             e.generation=a.generation;e.room=a.room;e.kind=a.kind;e.count=1;
             e.carrier=a.carrier;e.carrier_generation=a.carrier_generation;
@@ -357,6 +449,8 @@ struct RemoteInterpolation {
         if(e.count<2){
             // A single stream pose (after a teleport) is newer than the scene: show it.
             if(e.motion_at)apply(shown,e.poses[0]);
+            if(render&&raw.kind==3&&raw.carrier)
+                render->prop_left=render->prop_right=e.poses[0].tick;
             if(render&&raw.kind==2&&now>=e.poses[0].at&&now-e.poses[0].at<=50){
                 render->pose_tick=e.poses[0].tick;render->tick_valid=true;render->phase=e.poses[0].phase;
             }
@@ -402,6 +496,9 @@ struct RemoteInterpolation {
         // Use the exact same pair as the feet. Never infer the phase from a
         // different actor, a long gap or out-of-order ticks after a correction.
         const uint32_t span=b.tick-a.tick;
+        if(render&&raw.kind==3&&raw.carrier){
+            render->prop_left=a.tick;render->prop_right=b.tick;render->prop_alpha=alpha;
+        }
         if(render&&raw.kind==2&&span<=6&&b.at-a.at<=100&&
            render_at<=b.at+35&&render_at+100>=a.at){
             render->pose_tick=a.tick+uint32_t(std::lround(alpha*span));

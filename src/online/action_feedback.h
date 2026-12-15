@@ -10,8 +10,10 @@ namespace drmission {
 // controls the speculative cue only. Every press still enters host input.
 // A stocked item can still be unavailable to this survivor. The native
 // action may fall back to a different animation, so wait for its pose.
-inline bool cue_ready(bool mobile,bool stocked,int swing,uint16_t recovery,bool filtered){
-    return mobile&&stocked&&!filtered&&swing==0&&recovery==0;
+// Attack while carrying a prop is a throw. Its release and trajectory
+// come from the host, so do not start a predicted weapon swing or sound.
+inline bool cue_ready(bool mobile,bool stocked,int swing,uint16_t recovery,bool filtered,bool carrying=false){
+    return mobile&&stocked&&!filtered&&!carrying&&swing==0&&recovery==0;
 }
 // The first pose after a ballot can advertise a ready weapon while the
 // native input clock is still stopped. Wait for a post-vote input ack or
