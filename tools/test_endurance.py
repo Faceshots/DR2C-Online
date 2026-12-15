@@ -11,6 +11,33 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_retained_ballot_does_not_imply_world_recovery(self):
+        trace = ('10 test: panel modal 1 title "V" prompt 2 displayed 1\n'
+                 '30 test: retained ballot on reconnect\n'
+                 '210 test: vote 2 clicked 0 at 110 ms (1)\n'
+                 '240 test: panel modal 1 title "V" prompt 0 displayed 0\n'
+                 '262 test: recovery scene matched\n')
+        measure = lambda text: e.retained_ballot_timing(text, 20, 35, 200)
+        self.assertEqual(measure(trace), dict(ballot=2, closed_after_resume_ms=40,
+                                             scene_after_close_ms=22, guest_clicks=1))
+        self.assertIsNone(measure(trace.replace('240 test:', '135 test:')))
+        self.assertIsNone(measure(trace.replace('prompt 0', 'prompt 3')))
+        self.assertIsNone(measure(trace.replace('262 test:', '205 test:')))
+        self.assertIsNone(measure(trace+trace))
+        self.assertIsNone(measure(trace+'280 test: recovery scene differed\n'))
+        self.assertEqual(measure(trace.replace('vote 2', 'vote 3'))['guest_clicks'], 0)
+        self.assertIn('no_recovery', e.recovery_issues(dict(verified=False, seats=[
+            dict(retained_ballot=measure(trace))])))
+
+    def test_setup_word_errors_are_distinct_from_stock_lookup_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root/'dr2c_log_test.txt'
+            log.write_text('ERROR: compile only at " if " in if\nERROR: not found at " later "')
+            self.assertEqual(e.first_script_error(root), 'compile_only')
+            log.write_text('ERROR: not found at " drqa-check " in INTERPRET')
+            self.assertEqual(e.first_script_error(root), 'qa_word_missing')
+
     def test_recovery_control_does_not_hide_missing_presses_or_camera_steps(self):
         camera = dict(hold=dict(covered=True, peak_px=3.3), resume=dict(covered=True, peak_px=1))
         seat = dict(control_restored=True, verified=False, camera=camera)

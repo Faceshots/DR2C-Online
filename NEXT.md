@@ -1,5 +1,15 @@
 # Where we left off
 
+## Protocol 78 review | reconnect during a vote and split-room departure
+
+The guest keeps the native timed ballot during a reconnect only when the restored run, ballot, participation, icon, question and choices still match. All incoming parts are still validated. Fresh marks and the host deadline decide the result. A new or changed ballot takes the normal display path. The pause notice has space above the question.
+
+In two muted local games at 300 ms simulated RTT with 5% loss and 30 ms jitter each way, a returning guest with and without an existing vote clicked both choices after the five-second countdown. Host marks followed the four clicks by 172 to 203 ms. The first scene match followed vote dismissal by 16 and 47 ms. These are focused ballot checks. The standard recovery proof requires a world match before the countdown and stays unverified for this situation. One early action was rejected near ballot opening. Check that boundary separately.
+
+The opt-in DRTC_TEST_INDOOR_SPLIT bench waits for two distinct living actors in rooms 1 and 2 or deeper for at least 120 ms, then opens the normal indoor exit choice. It runs only in the instrumented host with fake Steam. The game computes absentees. The missing guest was named on both screens and listed in the summary. This exercises the choice handler without a physical host approach to the exit.
+
+Keep the four-seat hold until the historical startup failure is explained. Check subsequent spectator ownership, inventory and raw supplies on a later mission. No public release or real Steam testing in this review.
+
 ## Split-room garage spare | local P78 review
 
 A guest on a different floor could have no native interaction cursor even beside the spare car. Keep existing selections and resident lookup first. On an unmounted guest Use with no carried object, check only nearby same-room scripted vehicles with the native activity and reach test. Never take the current mission vehicle through this path. No wire change.

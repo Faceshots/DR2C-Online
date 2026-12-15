@@ -175,6 +175,8 @@ def first_script_error(origin):
                 # Game logs can prefix errors with a colour byte. An
                 # interpreter failure can leave the process running.
                 if 'ERROR: not found at' not in line:
+                    if 'ERROR: compile only' in line:
+                        return 'compile_only'
                     if 'ERROR: INVALID TYPE' in line:
                         return 'invalid_type'
                     if 'RISKY CODE' in line:
@@ -182,6 +184,8 @@ def first_script_error(origin):
                     if 'ERROR:' in line:
                         return 'native_error'
                     continue
+                if ' drqa-' in line:
+                    return 'qa_word_missing'
                 if '.overlap_id@' in line:
                     return 'overlap'
                 if ' lt ' in line and 'Sycamore_workbench.df' in line:
@@ -480,6 +484,31 @@ def recovery_issues(proof):
     return sorted(set(flags))
 
 
+def retained_ballot_timing(data, cut, start, stop):
+    """Guest timing only. A continuous vote does not prove world recovery."""
+    def times(pattern):
+        return [int(v) for v in re.findall(r'(?m)^(\d+) test: '+pattern, data)]
+    kept = times('retained ballot on reconnect')
+    matches = times('recovery scene matched')
+    panels = [(int(t), on, int(vote), visible) for t, on, vote, visible in re.findall(
+        r'(?m)^(\d+) test: panel modal ([01]) .*? prompt (\d+) displayed ([01])', data)]
+    if len(kept) != 1 or len(matches) != 1 or not cut < kept[0] <= start < stop:
+        return None
+    previous = [row for row in panels if row[0] < cut]
+    later = [row for row in panels if row[0] >= cut]
+    if not previous or not later or 'recovery scene differed' in data:
+        return None
+    _, on, vote, visible = previous[-1]
+    closed, _, next_vote, shown = later[0]
+    if (not vote or on != '1' or visible != '1' or next_vote or shown != '0'
+            or not stop < closed <= matches[0]):
+        return None
+    picks = times(r'vote '+str(vote)+r' clicked [0-7] at \d+ ms \(1\)')
+    return dict(ballot=vote, closed_after_resume_ms=closed-stop,
+                scene_after_close_ms=matches[0]-closed,
+                guest_clicks=sum(stop <= t < closed for t in picks))
+
+
 def recovery_proof(folder, players):
     """One scripted P2 interruption. Connection sequence numbers can restart."""
     def log(n):
@@ -560,7 +589,11 @@ def recovery_proof(folder, players):
         if seat not in range(1, players):
             continue
         if seat == 1:
-            matches = times(log(n), 'recovery scene matched')
+            guest_log = log(n)
+            retained = retained_ballot_timing(guest_log, cuts[0], *clocks[n-1])
+            if retained:
+                result['retained_ballot'] = retained
+            matches = times(guest_log, 'recovery scene matched')
             if len(matches) != 1 or not cuts[0] <= matches[0] <= clocks[n-1][0]:
                 continue
             result['restore_ms'] = matches[0]-cuts[0]

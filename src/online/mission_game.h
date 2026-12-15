@@ -558,6 +558,29 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     static const char *drops=getenv("DRTC_TEST_GUEST_DROPS");
     static const bool log=getenv("DRTC_TEST_INTERACT_LOG")!=nullptr;
 #ifdef DRTC_ROAD_BENCH
+    // S001c: exercise the stock leave handler only after a real crossing.
+    // Avoid deferred script polls after the mission dictionary is unloaded.
+    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INDOOR_SPLIT")){
+        static uint32_t visit;
+        static uint64_t apart;
+        static bool prompted;
+        if(visit!=epoch){visit=epoch;apart=0;prompted=false;}
+        auto host=survivor[0];
+        if(!host||host==t||survivor[seat]!=t||character[0]==character[seat]||
+           !alive_on_team(character[0])||!alive_on_team(character[seat])||
+           host[4]!=1||t[4]<=1||field(host,0x54)||field(t,0x54)||vote_showing()){
+            apart=0;
+        }else if(!prompted){
+            const uint64_t tick=GetTickCount64();
+            if(!apart)apart=tick;
+            if(tick-apart>=120){
+                prompted=true;
+                as_player(t,"\"QA-P2\" player .character@ .name!");
+                log_line("test: indoor split P1 in first room and P2 away");
+                as_player(host,"mission{ cyoa-leave-location }");
+            }
+        }
+    }
     // Return missing guests after a Stay ballot in a disposable camp.
     if(seat>=2&&seat<4&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_CAR_REJOIN")){
         static uint32_t seen[4];
