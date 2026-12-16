@@ -878,8 +878,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
-            else if((hold_since||peer.input_barrier)&&hosting&&(packet.type==Type::MenuCommand||packet.type==Type::DragInput||packet.type==Type::RosterInput||
-                     packet.type==Type::VotePick||packet.type==Type::RoadPause||packet.type==Type::ReturnLobby)){
+            else if(hosting&&drnet::blocked_command(packet.type,hold_since!=0,peer.input_barrier!=0)){
                 // The old connection can have reliable gameplay commands in flight.
             }else if(packet.type==Type::Pick){
                 drnet::Character c{};memcpy(&c,packet.body,sizeof(c));

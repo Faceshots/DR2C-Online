@@ -95,6 +95,9 @@ static void begin_hold(){
     if(hold_since)return;
     hold_limit=hosting?wait_option(0):remote_wait;hold_since=GetTickCount64();
     if(!hosting)mission::hold_view.begin(mission::own_prediction,mission::monotonic_us(),host_missing);
+    // Invalidate every pending page, including those on still-connected seats.
+    // An old reliable pick arriving after resume must have no session to mutate.
+    if(game_mode&&mission::active)npcdlg::close_all();
     recovery::freeze();
 }
 static void end_hold(){

@@ -257,9 +257,18 @@ static bool capture_current_cyoa_into(int idx, int initiator_seat, int initiator
     return true;
 }
 
+static bool interaction_current(int seat,uint8_t *npc,uint8_t *hero){
+    if(hold_since||seat<0||seat>3||!hero||!npc||!seats[seat].id||hero!=mission::survivor[seat]||
+       npc[2]!=1||mission::seat_of(npc)>=0||hero[4]!=npc[4])return false;
+    if(seat&&(peers[seat-1].input_barrier||peers[seat-1].peer_id!=seats[seat].id||
+              peers[seat-1].session.phase!=drnet::Phase::Ready))return false;
+    float dx=*(float*)(hero+0x2c)-*(float*)(npc+0x2c),dy=*(float*)(hero+0x30)-*(float*)(npc+0x30);
+    return dx*dx+dy*dy<=32.f*32.f;
+}
 static bool interact_safe(int seat, uint8_t *npc, uint8_t *hero) {
     if (!hosting || !mission::active || !npc || !hero || seat < 0 || seat >= 4) return false;
     if (!is_safe_area() || npc[2] != 1 || mission::seat_of(npc) >= 0) return false;
+    if(!interaction_current(seat,npc,hero))return true;
     const uint16_t npc_id = field(npc, 0);
     if (!npc_id || npc_id > mission::Capacity) return false;
     const uint32_t npc_gen = mission::life[npc_id] ? mission::life[npc_id] : 1;
@@ -336,7 +345,7 @@ static void handle_leave(int seat) {
 }
 
 static void handle_pick(int seat, uint32_t session_id, uint32_t rev, uint8_t choice) {
-    if (!hosting || !mission::active || !is_safe_area()) return;
+    if (!hosting || hold_since || !mission::active || !is_safe_area()) return;
     const int idx = table.validate_pick(seat, mission::epoch, session_id, rev, choice);
     if (idx < 0) return;
 
@@ -363,7 +372,7 @@ static void handle_pick(int seat, uint32_t session_id, uint32_t rev, uint8_t cho
     }
 
     uint8_t *picker = mission::survivor[seat];
-    if (!picker || !seats[seat].id) { handle_leave(seat); return; }
+    if (!interaction_current(seat,npc,picker)) { handle_leave(seat); return; }
 
     // Execute the Forth choice handler headlessly with the NPC's saved CYOA snapshot + Forth vars restored.
     const int p1_prev = (table.seat_slot[0] < MaxSessions && table.slots[table.seat_slot[0]].active)

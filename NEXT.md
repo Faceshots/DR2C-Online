@@ -1,5 +1,9 @@
 # Where we left off
 
+## NPC actions through recovery
+
+The command barrier now includes NPC choices. The host ends safe dialogue sessions as recovery starts, and verifies seat, live actor, NPC type, room and range before running the native choice. Native handlers still own resource checks. Exercise an interrupted trade and the last shared supply with a third seat before crediting gameplay.
+
 ## Protocol 83 | Guest progression
 
 Award, Collect and StatGain carry the host run and monotonically increasing grant number. A guest keeps the ledger through a held reconnect, suppresses replay, bounds gains and validates characters. Set ReceiveRewards=0 under [Progress] in config/multiplayer.ini to decline persistent host grants and shop imports. An active session does not independently prove the player earned a reward. Verify natural rewards, reconnect and full application restart before release. Rolling back a saved game does not restore this in-memory ledger.

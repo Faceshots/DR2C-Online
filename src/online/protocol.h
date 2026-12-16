@@ -116,6 +116,10 @@ template<class T> struct Repeats {
         next=now+55;return sizeof(Event)*count;
     }
 };
+inline bool blocked_command(Type t,bool held,bool barrier){
+    return (held||barrier)&&(t==Type::MenuCommand||t==Type::DragInput||t==Type::RosterInput||
+        t==Type::VotePick||t==Type::RoadPause||t==Type::ReturnLobby||t==Type::NpcAction);
+}
 constexpr size_t RewardHeader=8;
 inline bool reward_type(Type t){return t==Type::Collect||t==Type::Award||t==Type::StatGain;}
 struct RewardLedger {

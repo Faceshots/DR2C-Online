@@ -246,6 +246,11 @@ int main(int argc,char **argv){
     {
         using namespace drmission;
         CHECK(Version==83);
+        for(auto t:{Type::MenuCommand,Type::DragInput,Type::RosterInput,Type::VotePick,Type::RoadPause,Type::ReturnLobby,Type::NpcAction}){
+            CHECK(blocked_command(t,true,false)&&blocked_command(t,false,true));
+            CHECK(!blocked_command(t,false,false));
+        }
+        CHECK(!blocked_command(Type::Recovery,true,true));
         {
             RewardLedger g{};uint8_t id[8]{};wr32(id,5);wr32(id+4,1);
             CHECK(!g.take(4,id)&&g.take(5,id)&&!g.take(5,id));
