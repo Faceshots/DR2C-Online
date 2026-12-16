@@ -30,7 +30,7 @@ inline Geometry layout(float screen_w, float screen_h, float native_scale, float
     // Preserve the eight-pixel right gutter. Lift the board above the tallest
     // foreground bushes while leaving the posts behind the moving foliage.
     g.scene_x = scaled_w - (16.f * sign_scale + 8.f);
-    g.scene_y = bush_y + 30.f;
+    g.scene_y = bush_y + 33.f;
     g.box_x = (g.scene_x * road_scale) / screen_w;
     g.box_y = ((g.scene_y - board_offset) * road_scale) / screen_h;
     g.box_w = (32.f * g.sign_scale * road_scale) / screen_w;

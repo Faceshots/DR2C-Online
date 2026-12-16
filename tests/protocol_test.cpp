@@ -6037,7 +6037,7 @@ int main(int argc,char **argv){
         const auto g1080=drexit::layout(1920.f,1080.f,4.f);
         CHECK(g1080.box_x>.85f&&g1080.box_x<.98f&&g1080.box_y>.665f&&g1080.box_y<.85f);
         const auto g_ovr=drexit::layout(640.f,427.f,2.f,110.f);
-        CHECK(g_ovr.scene_y==140.f);
+        CHECK(g_ovr.scene_y==143.f);
         for(auto whs:{std::array<float,3>{640,427,2},{1024,576,2},{1280,720,3},{1920,1080,4},{3440,1440,5}}){
             const float w=whs[0],h=whs[1],native=whs[2],road=native*1.05f;
             const auto g=drexit::layout(w,h,native);
