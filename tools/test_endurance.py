@@ -624,6 +624,18 @@ Save-SeatFailure 'duplicate'
         self.assertEqual(e.playback_flags(dict(reconcile_px=dict(n=24,p95=2.09)), {}, 0),
                          {'movement_sample_review'})
 
+    def test_car_departure_keeps_extra_riders_aboard(self):
+        for n in (2, 3, 4):
+            actions, flags = e.environment('car', n, 6, False, 30, 15, 'unused')
+            self.assertIn('restsmall.df', actions)
+            self.assertIn('|28000:car-get-out|35000:mission.vehicle@ player .enter', actions)
+            self.assertNotIn('GUEST_DROPS=', flags)
+            self.assertNotIn('TEST_GUEST_CAR=', flags)
+            self.assertEqual(flags.count('TEST_HOLD_CAR='), 1)
+            self.assertIn('2:DRTC_TEST_HOLD_DELAY=5500', flags)
+            self.assertEqual(flags.count('TEST_ROAD_LABEL='), n)
+            self.assertIn('1:DRTC_TEST_SUMMARY_OK=observe', flags)
+
     def test_combat_seats_and_phases(self):
         _, env = e.environment('combat', 4, 0, False, 60, 1, 'unused')
         for seat in range(2,5):

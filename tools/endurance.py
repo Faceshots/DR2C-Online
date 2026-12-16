@@ -50,7 +50,9 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
                    'TEST_ANIM_LOG=1', 'TEST_NET_LOG=1', 'TEST_INTERACT_LOG=1',
                    'TEST_DOOR_LOG=1', 'TEST_NPC_LOG=1', 'TEST_HIT_LOG=1', 'TEST_WEATHER_LOG=1'))
         if n > 1:
-            env += [prefix+'TEST_GUEST_VOTE=0', prefix+('TEST_GUEST_CAR=35' if kind == 'car' else 'TEST_GUEST_CAR=1300')]
+            env.append(prefix+'TEST_GUEST_VOTE=0')
+            if kind != 'car':
+                env.append(prefix+'TEST_GUEST_CAR=1300')
             if kind in ('doors', 'reversals') and n < 4:
                 env.append(prefix+'TEST_GUEST_DOOR=1')
                 if kind == 'reversals':
@@ -58,8 +60,8 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
             elif kind in ('combat', 'crowd', 'recovery', 'doors', 'reversals'):
                 env += [prefix+'TEST_GUEST_WALK='+('still' if kind == 'combat' else str(randomizer.choice((400, 700, 1100)))),
                         prefix+'TEST_GUEST_MELEE=1']
-            if kind == 'car':
-                env.append(prefix+'TEST_HOLD_CAR=1')
+            if kind == 'car' and n == 2:
+                env.extend((prefix+'TEST_HOLD_CAR=1', prefix+'TEST_HOLD_DELAY=5500'))
         if kind in ('trip', 'car'):
             env.append(prefix+'TEST_ROAD_RAIN=1')
         if kind == 'trip':
@@ -86,8 +88,12 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
         env.append('1:DRTC_TEST_GUEST_DROPS='+'|'.join(word+TARGET for word in words))
     if kind == 'car':
         env.extend(f'{n}:DRTC_TEST_ROAD_LABEL=1' for n in range(1, players+1))
-        actions += "|21500:road{ dr-visit-trade-camp1 }|25000:car-get-out|29000:mission.vehicle@ player .enter"
-        env.append('1:DRTC_TEST_GUEST_DROPS=mission.vehicle@ player .enter')
+        # The trader camp starts everyone on foot. The old P2-only boarding
+        # left P3 and P4 outside, so a valid Stay vote prevented the D1 exit.
+        # Start aboard, have P1 get out, then rejoin while P2 holds drive.
+        actions += ('|21500:road{ "events/exterior/region/restsmall.df" $load-region to-mission }'
+                    '|28000:car-get-out|35000:mission.vehicle@ player .enter')
+        env.extend(('1:DRTC_TEST_SUMMARY_OK=observe', '1:DRTC_TEST_VOTE_CLICKS=1700:0'))
     if kind == 'readiness':
         # The safe camp lets us test an empty inventory without a combat death
         # cutting off the second half of the comparison.
