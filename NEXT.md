@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Interrupted installation
+
+Setup and launch still refuse an installation with update.pending. Update Online.ps1 now accepts -Recover as a separate operation. It does not contact GitHub, start the game or touch unlisted profile data. Under the cache lock it verifies the entire known list of previous and proposed file digests before restoring any file. Replaced files are restored atomically. A file added by the interrupted install is removed only if its digest still matches. A failed setup leaves the record for a retry. Old ID-only markers cannot establish the previous file inventory and require a verified reinstall.
+
+The isolated updater fixture passed. A child process exited inside setup after file replacement. Recovery rejected an exclusive lock, an invalid marker, an altered backup and an unexpected destination. After a simulated setup failure the retry restored the old set, removed the single new file and left an unlisted save intact. This was a process interruption on synthetic files, not a power cut or a real Steam installation test.
+
 ## P84 | Rain contrast
 
 Two dry-rain-dry controls using the game's weather setting showed a guest rain contrast near twice the host's. The 99.5th percentile positive change over the same upper building rectangle was 84 vs 165 and 81 vs 167. Halve the opacity of the local mission particle pass. A new control measured 91 vs 87 and all 17 paired road labels matched. This comparison includes world motion. It does not claim identical drops or road rain timing. Road bench 60,714 checks and both packet sets passed.

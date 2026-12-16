@@ -1,5 +1,8 @@
-param([Parameter(Mandatory)][string]$Url,[Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Sha256,
-      [string]$Version='',[int]$WaitPid=0,[switch]$NoRestart)
+[CmdletBinding(DefaultParameterSetName='Install')]
+param([Parameter(Mandatory,ParameterSetName='Install')][string]$Url,
+      [Parameter(Mandatory,ParameterSetName='Install')][ValidatePattern('^[0-9a-f]{64}$')][string]$Sha256,
+      [Parameter(ParameterSetName='Install')][string]$Version='',[int]$WaitPid=0,[switch]$NoRestart,
+      [Parameter(Mandatory,ParameterSetName='Recover')][switch]$Recover)
 # Started by the title screen's UPDATE button (dr_online.dll). Waits for the game to close, downloads the
 # release's Online-Mod.zip, checks its SHA-256 (GitHub's digest), installs the new Online Mod files over
 # this folder (keeping settings, profiles and caches), reruns setup, and starts the game again.
@@ -29,6 +32,67 @@ function Test-Archive([string]$file){
         if($seen.Count -ne $allowed.Count -or $size -gt 64MB){throw 'Invalid update contents.'}
     }finally{$archive.Dispose()}
 }
+function Get-UpdateDigest([string]$file){
+    if(![IO.File]::Exists($file)){return '-'}
+    return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+}
+function Assert-UpdatePath([string]$path){
+    if(Test-Path -LiteralPath $path){
+        if((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
+            throw 'Update link refused.'
+        }
+    }
+}
+# Explicit recovery after an interrupted update. Finish validation of every
+# member before replacing any. The marker persists until setup succeeds.
+function Restore-Checked([scriptblock]$setup){
+    $handle=[IO.File]::Open((Join-Path $root 'cache.lock'),'OpenOrCreate','ReadWrite','None')
+    try{
+        Assert-Idle
+        $pending=Join-Path $root 'update.pending'
+        Assert-UpdatePath $pending
+        if(!(Test-Path -LiteralPath $pending -PathType Leaf) -or (Get-Item -LiteralPath $pending).Length -gt 16384){
+            throw 'Missing or oversized update record.'
+        }
+        $record=[IO.File]::ReadAllLines($pending)
+        if($record.Length -ne 1+$allowed.Count -or $record[0] -cnotmatch '\A[0-9a-f]{32}\z'){
+            throw 'Unsupported recovery record. Keep the backup and reinstall a verified package.'
+        }
+        $backup=Join-Path $root ('rollback-'+$record[0])
+        Assert-UpdatePath $backup
+        $plan=@()
+        for($i=0;$i -lt $allowed.Count;$i++){
+            $key=$allowed[$i]
+            $row=$record[$i+1].Split('|')
+            if($row.Length -ne 3 -or $row[0] -cne $key -or $row[1] -cnotmatch '\A(-|[A-F0-9]{64})\z' -or
+               $row[2] -cnotmatch '\A[A-F0-9]{64}\z'){throw 'Invalid update record.'}
+            $copy=Join-Path $backup $key
+            $dest=Join-Path $root $key
+            foreach($path in $copy,$dest){
+                Assert-UpdatePath (Split-Path -Parent $path)
+                Assert-UpdatePath $path
+                if([IO.Directory]::Exists($path)){throw 'Update file expected.'}
+            }
+            $current=Get-UpdateDigest $dest
+            if((Get-UpdateDigest $copy) -cne $row[1] -or ($current -cne $row[1] -and $current -cne $row[2])){
+                throw 'Recovery files changed. Keep both copies for inspection.'
+            }
+            if($key -eq 'Setup Online.ps1' -and $row[1] -eq '-'){throw 'No prior setup script.'}
+            if($current -cne $row[1]){
+                $plan+=@{dest=$dest;copy=$copy;old=$row[1]}
+            }
+        }
+        foreach($entry in $plan){
+            if($entry.old -eq '-'){[IO.File]::Delete($entry.dest);continue}
+            $temp=$entry.dest+'.'+[guid]::NewGuid().ToString('N')
+            [IO.File]::Copy($entry.copy,$temp)
+            if((Get-UpdateDigest $temp) -cne $entry.old){throw 'Backup changed during recovery.'}
+            [IO.File]::Replace($temp,$entry.dest,[System.Management.Automation.Language.NullString]::Value)
+        }
+        & $setup $handle
+        [IO.File]::Delete($pending)
+    }finally{$handle.Dispose()}
+}
 function Install-Checked([string]$new,[scriptblock]$setup){
     $handle=[IO.File]::Open((Join-Path $root 'cache.lock'),'OpenOrCreate','ReadWrite','None')
     try{
@@ -51,7 +115,16 @@ function Install-Checked([string]$new,[scriptblock]$setup){
             }
         }
         $done=@()
-        [IO.File]::WriteAllText($pending,$id)
+        $record=@($id)
+        foreach($key in $allowed){
+            $before=Get-UpdateDigest (Join-Path $backup $key)
+            $after=Get-UpdateDigest (Join-Path $new $key)
+            if($after -eq '-'){throw 'Missing update input.'}
+            $record+="$key|$before|$after"
+        }
+        $marker=Join-Path $backup 'pending.tmp'
+        [IO.File]::WriteAllLines($marker,[string[]]$record)
+        [IO.File]::Move($marker,$pending)
         try{
             foreach($key in $allowed){
                 $dest=Join-Path $root $key
@@ -79,6 +152,14 @@ function Install-Checked([string]$new,[scriptblock]$setup){
     }finally{$handle.Dispose()}
 }
 try{
+    if($Recover){
+        Restore-Checked {
+            param($handle)
+            & (Join-Path $root 'Setup Online.ps1') -UpdateLock $handle | Out-Null
+        }
+        Say 'Recovered previous package'
+        return
+    }
     if($Version -cnotmatch '\Av?[0-9]{1,7}\.[0-9]{1,7}\.[0-9]{1,7}\z' -or
        $Url -cne "https://github.com/SicksSens3/death-road-together/releases/download/$Version/Online-Mod.zip" -or
        $Sha256 -cnotmatch '\A[0-9a-f]{64}\z'){throw 'Unexpected update source.'}
