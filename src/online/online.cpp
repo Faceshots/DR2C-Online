@@ -1443,7 +1443,10 @@ static void ui_update_label(void *vm){FN(0x424b80,void,void*,const char*)(vm,upd
 static void ui_update_now(void *){update::menu_choose();}
 // A failed boot can still reach the extension callback with a partial
 // dictionary. Never run Online script, start networking or host from it.
+static const char *missing_script_word=nullptr;
+static unsigned vm_reload_count=0;
 static bool online_scripts_ready(){
+    missing_script_word=nullptr;
     void *vm=(void*)0xa3fb20;
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INCOMPLETE_BOOT"))return false;
@@ -1457,6 +1460,7 @@ static bool online_scripts_ready(){
                           "dr-extra-native","dr-read-counters","dr-add-counter"})
     {
         if(!FN(0x4252c0,void*,void*,const char*)(vm,name)){
+            missing_script_word=name;
 #ifdef DRTC_ROAD_BENCH
             vm_stage("missing-index",found);
 #endif
@@ -1505,6 +1509,14 @@ static void bind_online_vm(){
 static void disable_incomplete_vm(bool reload){
     if(script_boot_failed)return;
     script_boot_failed=true;
+    // Record only fixed dictionary names and counts before tearing down the session.
+    unsigned connected=0;
+    for(const auto &peer:peers)if(peer.connection)++connected;
+    char fault[192];
+    snprintf(fault,sizeof(fault),"VM failure phase=%s missing=%s reloads=%u protocol=%s peers=%u role=%s",
+             reload?"reload":"startup",missing_script_word?missing_script_word:"unknown",
+             vm_reload_count,drnet::VersionText,connected,hosting?"host":connected?"guest":"offline");
+    log_line(fault);
     online_marker_pending=false;
     if(started){
         available=false;
@@ -1535,7 +1547,10 @@ static int __cdecl load_online_boot(const char *path){
         QueryPerformanceCounter(&before);
     }
 #endif
+    ++vm_reload_count;
+    if(game_mode)log_line("VM reload begin");
     int result=FN(0x48fc20,int,const char*)(path);
+    if(game_mode)log_line("VM reload returned");
 #ifdef DRTC_ROAD_BENCH
     if(timing){
         QueryPerformanceCounter(&after);

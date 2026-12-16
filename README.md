@@ -59,6 +59,15 @@ For a friend code, choose **COPY FRIEND CODE** and share it privately with your 
 
 ![The d20 tie-break](docs/images/d20.png)
 
+## Local diagnostics
+
+If the game shows a script error or closes unexpectedly, check
+`Online Mod\Profile\accounts\<profile>\.madgarden\DR2C\OnlineDiagnostics`.
+The launcher keeps up to 12 local JSON reports per profile. Reports can include the time,
+error category, known script and word, reload stage, peer count, file hashes and exit code.
+They exclude raw log text and stay out of Cloud sync. If you report a problem, review
+the latest JSON first and share only that file. Keep your saves and full logs private.
+
 ## Removing it
 
 Run `Online Mod\Remove Online.cmd` in the game's folder, or use Steam's *Verify integrity of game files*.

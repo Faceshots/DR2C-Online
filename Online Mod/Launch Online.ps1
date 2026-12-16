@@ -94,8 +94,15 @@ try {
         if((Online-ProfileId $game) -ne $profileAccount){throw 'Steam account changed before launch.'}
         # (not Start-Process -Wait: on Windows PowerShell 5.1 that also waits for every process the game starts,
         # including the updater, which then can't get this launcher's lock: the update never finished)
+        # Native failures can appear before the mod starts or leave a panel
+        # open indefinitely. Diagnostic I/O must never prevent normal play.
+        $watch=$null
+        try{$watch=New-OnlineIncidentWatch $save $game}catch{Write-Warning 'Local diagnostics unavailable.'}
         $proc=Start-Process -FilePath $exe -WorkingDirectory $game -WindowStyle Normal -PassThru
-        $proc.WaitForExit()
+        while(!$proc.WaitForExit(5000)){
+            if($watch){try{Update-OnlineIncidentWatch $watch}catch{}}
+        }
+        try{Update-OnlineIncidentWatch $watch -ExitCode $proc.ExitCode}catch{Write-Warning 'Could not save local diagnostics.'}
         if($proc.ExitCode -ne 0){throw "The game exited with code $($proc.ExitCode)."}
         if($proc.ExitCode -eq 0 -and $cloudAccount -ne 'skip'){
             try{$null=Online-SyncSteamProfile $root $game $save $true $cloudAccount}catch{Write-Warning $_}

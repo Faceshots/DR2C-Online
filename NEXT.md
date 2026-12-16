@@ -1,5 +1,13 @@
 # Where we left off
 
+## P85 | Four-player testing and local incident reports
+
+Continue two-, three- and four-player testing. Investigate the historical compiler failures only if there is new evidence. Preserve the first failing bench directory before retrying. Keep the incomplete-script disconnect guard. Stable release still needs gameplay and package qualification.
+
+On a normal launch the launcher checks fresh log data every five seconds and at process exit, including errors before the DLL binds. Check OnlineDiagnostics under the affected profile's DR2C save directory. Look for an unfinished reload, missing required word, empty tables, native errors, exit code and file hashes. An abnormal exit alone does not establish a script fault. Compare against the preserved local evidence. Never post raw logs or profiles. Exercise the recorder with tests/script_incidents.ps1 on Windows PowerShell.
+
+A 42-second muted four-client fake Steam check with 25 ms simulated delay reached the trader camp on all four seats without critical markers. The lower EXIT sign and click target moved down three scene pixels. Next run the P4 admission and reconnect repeats, then contested trunk and roster actions. This short check does not qualify those cases.
+
 ## P85 | Guest rendering, effect timing and profile defaults
 
 Upgrade all players together. The 72-byte actor carries bounded prop colour, opacity, dimensions, shading mode and parked wheel state. Keep the location vehicle and its boarding authority separate from parked art. Preserve all seven native loot glyphs, the green trader label and signed pickup counts. Use the local display scale for grain, even on repeat draws. Keep rain above the death tint. Equip drag icons follow the native pivot. The title sign is slightly larger, four game pixels lower and has longer posts behind the moving foreground.
@@ -8,7 +16,7 @@ Muted local test evidence spans multiple builds. P2 collected 13 then 7 fuel and
 
 Persistent host grants and shop imports default off. Trusted guests can explicitly select ReceiveRewards=1 under [Progress] in config/multiplayer.ini. Omit private status lines from logs. Synthetic profile separation, owner-only replay and one-time legacy import checked locally.
 
-Hold stable and new four-player tests. Capture any recurrence of the historical compiler failures. Check white headwear, local prop shading, effect order at multiple frame caps, anti-flicker at different display scales, garage and sewer routes, ranged attribution for every guest, controller drags, interrupted install recovery and real Steam account changes. The archived crowd stall affected every process concurrently. Collect system timing before assigning cause.
+Keep stable on hold. Capture any recurrence of the historical compiler failures. Check white headwear, local prop shading, effect order at multiple frame caps, anti-flicker at different display scales, garage and sewer routes, ranged attribution for every guest, controller drags, interrupted install recovery and real Steam account changes. The archived crowd stall affected every process concurrently. Collect system timing before assigning cause.
 
 ## P84 | Repeatable indoor door pilot
 
@@ -46,7 +54,7 @@ The earlier high-lag trial at 450 ms RTT had 33 direct calls, ten HP reductions 
 
 ## P84 | Four-player inventory and road redraws
 
-The owner reopened isolated four-player qualification. Keep stable publication on hold. The earlier startup failures are unexplained. Preserve copies on the first diagnostic. The historical four-seat hold below is superseded for these local runs. The earlier stack is now in 14 draft PRs through #148. No stable distribution.
+The owner reopened isolated four-player qualification. Keep stable publication on hold. The earlier startup failures are unexplained. Preserve copies on the first diagnostic. The earlier stack is now in 14 draft PRs through #148. No stable distribution.
 
 On the Gear tab the ping columns overlapped the tabs and title scenery showed pink through guest panels. Skip ping drawing in the inventory state and skip title scenery there for guests in a party. The 300 ms RTT, 30 ms jitter four-seat repeat showed clean headings and matching dark backgrounds. All four logs agreed on the reordered roster and four equipment rows. Each guest received every road update. P2 skipped drawing two and P3 skipped one. No shared sequence disagreed. The prior destination race also showed receipt before a panel covered the HUD. There is no receipt trace for the older garage capture, so its cause remains open. Bench build passed 60,714 checks and both packet suites.
 
@@ -86,7 +94,7 @@ Use the existing guest occupancy counts for a white, spaced count and red INSIDE
 
 Two muted local Rest Stop pairs at 25 ms each way confirmed the red and lime states. During the longer interval P2 died outside and spectated. P1 showed 1 / 1. During the shorter interval the host logged a single P2 exit and re-entry 656 ms apart. Both screens showed 2 / 2, 1 / 2 and 2 / 2 again. P2 selected LET'S BOOGIE first and had FLOOR IT after reboarding. Five isolated taps reached the host without a committed departure. See the private P84 regroup report.
 
-Next exercise sustained guest drive input with P1 outside and aboard, a Stay vote and a reconnect during the warning. Review the unpaired road label and spectator vehicle lighting. Repeat production and package checks on the final source. Keep four seats on hold until the historical startup failure is understood. No release.
+Next exercise sustained guest drive input with P1 outside and aboard, a Stay vote and a reconnect during the warning. Review the unpaired road label and spectator vehicle lighting. Repeat production and package checks on the final source. No release.
 
 ## P84 | Initial guest car action
 
@@ -112,7 +120,7 @@ Next test Stay, regroup and depart together, then a split vote and the garage sp
 
 This stack follows the P78 trunk work. It is local only. See the local Shared-drag comparison sheets and review drafts. A guest sees P1's pre-mission Equip selection but cannot edit the trunk. In mission Gear each participant may request a hold. The host resolves conflicting grabs and checks the revision again at drop. The last observed P83 simultaneous drop with 150 ms one-way lag, 30 ms jitter and two distinct items had one refusal, two matching final views and conserved stacks. The P84 three-seat run also shows the native fallback on all three screens.
 
-The shipped title test called a word whose binding disappeared from the merged baseline. Restored a read-only observer for the existing local test script. Both production smoke and title checks passed on fresh fake Steam copies. This identifies the cause of that specific test error only. The historical built-in word failures, fourth join panel and scripted end-of-stop incident remain unresolved. Preserve the original diagnostics on any recurrence. Keep four-client testing on hold. The local four-player checklist is now 192 rows including 17 new shared UI cases, all on hold. Nine network scenarios still require three fresh repeats each after clearance.
+The shipped title test called a word whose binding disappeared from the merged baseline. Restored a read-only observer for the existing local test script. Both production smoke and title checks passed on fresh fake Steam copies. This identifies the cause of that specific test error only. The historical built-in word failures, fourth join panel and scripted end-of-stop incident remain unresolved. Preserve the original diagnostics on any recurrence. The local four-player checklist is now 192 rows including 17 new shared UI cases. Nine network scenarios still require three fresh repeats each.
 
 ### Open work and evidence needed
 
@@ -160,7 +168,7 @@ The shipping DLL and probe now use an environment allowlist. The build rejects t
 
 Profile and Cloud staging roots now use the same per-account digest. The local Steam identity check can work offline with an initialized client. A missing identity stops ordinary launch. No legacy profile, pending restore or local character library is silently assigned to a new account. Plan an owner-confirmed migration before release. Disposable PowerShell checks passed account isolation, interrupted restore, copied and damaged journals, rollback copy, preferences and disabled sync. Genuine Cloud, offline account detection and direct-install paths remain unverified.
 
-No crash-cause patch. The preserved logs show nested local compilation at two failures and ordinary lookups at two others. Matching on-disk scripts after failure do not explain the in-memory state. No evidence attributes this to concurrent edits. Keep capture and the four-seat hold until the cause is known. The fourth-join panel and scripted departure fault remain independent investigations.
+No crash-cause patch. The preserved logs show nested local compilation at two failures and ordinary lookups at two others. Matching on-disk scripts after failure do not explain the in-memory state. No evidence attributes this to concurrent edits. Keep failure capture enabled. The fourth-join panel and scripted departure fault remain independent investigations.
 
 ## Release package boundary
 
@@ -204,11 +212,11 @@ The host adds a versioned comment to the existing shared checkpoint after the P1
 
 Review 40 used separate two-copy muted games for save and resume. The native Equip buttons moved a stack of two from position 2 to 9 and an item from 1 to 14. After Continue the next Equip screen and checkpoint had the same layout. Bench-only controls explicitly requested a native checkpoint for this comparison. These narrow cases did not exercise mission exit. Production passed 56,487 native checks and the malformed and structured packet suites.
 
-Do not release yet. Review the local QA safety report and four-player checklist first. Retain the four-player hold until the script loader failure has a demonstrated cause.
+Do not release yet. Review the local QA safety report and four-player checklist first.
 
 ## Protocol 78 | Generated exits, reconnect and vehicle lighting
 
-Review 38 on the local rear-lamp branch includes b8c74da. No distribution. Keep four-player games on hold until the historical loader failure has a demonstrated cause. Preserve every profile, VM diagnostic, launch manifest and log before retrying any new fault. No evidence identifies another writer.
+Review 38 on the local rear-lamp branch includes b8c74da. No distribution. Preserve every profile, VM diagnostic, launch manifest and log before retrying any new fault. No evidence identifies another writer.
 
 The local QA report P78-generated-routes.md covers 14 muted fake Steam games across 31 fresh profiles. No script or native fault was flagged. Pre/post digests matched for all 599 indexed files per profile. This does not exclude transient writes. The owner skipped the real two-PC session. Real Steam and sound remain unverified.
 
@@ -224,11 +232,11 @@ Production build and nine digests verified locally. The separate bench walker an
 
 Two-seat sewer and garage checks used the native ladder and walk-out zone placed in the entry room. P2 walked through a real door. P1 used the native target after the split. Both clients showed the warning naming P2, then reached the same next mission with P2 spectating. The sewer run kept P1 item 28 and did not transfer P2 item 10. Neither participant started with equipment in the final garage run. The queued startcheck grant of eight food and two flashlights accounts for the repeated trunk delta. The game confirmed flashlight ID 103.
 
-Keep natural traversal, a garage run with a unique P2 item, full D5 ballot repetitions, P3 inventory and the remaining attack phase discrepancies open. Capture bracket ticks before tuning a countdown. Check the spectator car lighting on arrival. No four-seat runs until the startup cause is known. The subsequent bench-only walker changes do not replace the review-23 production package.
+Keep natural traversal, a garage run with a unique P2 item, full D5 ballot repetitions, P3 inventory and the remaining attack phase discrepancies open. Capture bracket ticks before tuning a countdown. Check the spectator car lighting on arrival. The subsequent bench-only walker changes do not replace the review-23 production package.
 
 ## Protocol 78 | guarded qualification and reconnect lighting
 
-Keep four-player launches on hold until the script crash is explained. No write history identifies another agent. The isolated launcher records per-seat inputs before boot and preserves a failed sandbox. The five review-21 through review-23 controls had 599 identical files per seat including 589 scripts and no changes at final comparison. This cannot exclude temporary edits.
+No write history identifies another agent. The isolated launcher records per-seat inputs before boot and preserves a failed sandbox. The five review-21 through review-23 controls had 599 identical files per seat including 589 scripts and no changes at final comparison. This cannot exclude temporary edits.
 
 At 300 ms simulated RTT, 5% loss and 30 ms jitter each way, review-22 passed its control checks but lost the guest night tint during reconnect. Review-23 retains only validated lighting for the same mission, room, dimensions and seat until replacement, invalidation or 10 s. Both captures stayed dark. Host tick 1681 held for five seconds, 13 of 13 presses evaluated once. Camp control only. Keep D5 and older ballot evidence separate.
 
@@ -246,7 +254,7 @@ The first title check used the prior production DLL. Supply -Dll explicitly when
 
 D5 with host-only DRTC_TEST_VOTE_EDGE confirmed the host declined one input during LEAVING. The guest sent it about 120 ms after the host opened the ballot and 192 ms before the guest logged the prompt. No prediction opened for that press. On reconnect the guest kept the ballot through the countdown. The host saw both changes and the first scene match followed prompt dismissal by 15 ms. The older recovery criterion still requires a match before countdown. Do not treat this as a full recovery pass. Keep input IDs separate across reconnect. Earlier traces without a host disposition remain inconclusive.
 
-Next check physical exit triggers and trunk accounting. Preserve the four-seat hold until the historical loader failure is understood. No release or real Steam run.
+Next check physical exit triggers and trunk accounting. No release or real Steam run.
 
 ## Protocol 78 follow-up | split exits and the next stop
 
@@ -258,7 +266,7 @@ These are partial S001c/d/e controls. DRTC_TEST_INDOOR_SPLIT takes 1, sewer or g
 
 Keep the sewer and garage position-based attack flags for review. All 16 and 29 lost matches respectively agreed with the sampled host tick. No gameplay adjustment follows from these traces.
 
-The isolated launcher stops on any native ERROR or RISKY CODE. The collector classifies up to 32 frames of the first failure without exporting raw stack text. An archived workbench failure on line 270 was in a file load. A deliberately broken control showed a nested local read. The older missing-word failures remain unexplained. Preserve failed profiles and keep four-seat runs on hold.
+The isolated launcher stops on any native ERROR or RISKY CODE. The collector classifies up to 32 frames of the first failure without exporting raw stack text. An archived workbench failure on line 270 was in a file load. A deliberately broken control showed a nested local read. The older missing-word failures remain unexplained. Preserve failed profiles.
 
 Next verify physical approaches, account for the departed inventory across the trunk and roster, and isolate the first rejected input near the reconnect vote lock. The owner waived the two-PC session. Steam relay and real audio remain untested.
 
@@ -270,13 +278,13 @@ In two muted local games at 300 ms simulated RTT with 5% loss and 30 ms jitter e
 
 The opt-in DRTC_TEST_INDOOR_SPLIT bench waits for two distinct living actors in rooms 1 and 2 or deeper for at least 120 ms, then opens the normal indoor exit choice. It runs only in the instrumented host with fake Steam. The game computes absentees. The missing guest was named on both screens and listed in the summary. This exercises the choice handler without a physical host approach to the exit.
 
-Keep the four-seat hold until the historical startup failure is explained. The follow-up above covers spectator ownership, equipped slots and raw supplies on the next mission. No public release or real Steam testing in this review.
+The follow-up above covers spectator ownership, equipped slots and raw supplies on the next mission. No public release or real Steam testing in this review.
 
 ## Split-room garage spare | local P78 review
 
 A guest on a different floor could have no native interaction cursor even beside the spare car. Keep existing selections and resident lookup first. On an unmounted guest Use with no carried object, check only nearby same-room scripted vehicles with the native activity and reach test. Never take the current mission vehicle through this path. No wire change.
 
-The diagnostic placed the stock spare on a second floor and kept the host alive. Verify normal spawned placement and the absent-guest path separately. Keep four-seat tests blocked pending loader diagnosis.
+The diagnostic placed the stock spare on a second floor and kept the host alive. Verify normal spawned placement and the absent-guest path separately.
 
 ## Protocol 78 paced entry and converging diagonals
 
@@ -296,7 +304,7 @@ Keep C3 under review. A real death during an active lease, wrong-door choices in
 
 B3 reproduced an early rejection while the guest held an attack with two cooldown ticks left. The native action began two ticks later. Wait only for a continuous press on the same survivor and item, with six or fewer ticks remaining. Do not generate input. Reject an expired or superseded press. Wire format unchanged.
 
-The muted two-seat 50 ms control linked 19 positive HP reductions to unique starts with no duplicate loss. The longer separate game captured six delayed starts including a two-tick wait with damage. Keep replacement during an active press and the initial pre-control edge separate. Only the test build emits native action links and supports a stable setup loadout. Do not credit these controls as full qualification. Keep four-seat admission blocked by the historical script lookup investigation.
+The muted two-seat 50 ms control linked 19 positive HP reductions to unique starts with no duplicate loss. The longer separate game captured six delayed starts including a two-tick wait with damage. Keep replacement during an active press and the initial pre-control edge separate. Only the test build emits native action links and supports a stable setup loadout. Do not credit these controls as full qualification.
 
 ## P78 readiness and recovery grading
 
