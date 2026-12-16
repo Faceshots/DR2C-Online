@@ -1,5 +1,19 @@
 # Where we left off
 
+## Local P84 qualification | stable publication on hold
+
+This stack follows the P78 trunk work. It is local only. See the local Shared-drag comparison sheets and review drafts. A guest sees P1's pre-mission Equip selection but cannot edit the trunk. In mission Gear each participant may request a hold. The host resolves conflicting grabs and checks the revision again at drop. The last observed P83 simultaneous drop with 150 ms one-way lag, 30 ms jitter and two distinct items had one refusal, two matching final views and conserved stacks. The P84 three-seat run also shows the native fallback on all three screens.
+
+The shipped title test called a word whose binding disappeared from the merged baseline. Restored a read-only observer for the existing local test script. Both production smoke and title checks passed on fresh fake Steam copies. This identifies the cause of that specific test error only. The historical built-in word failures, fourth join panel and scripted end-of-stop incident remain unresolved. Preserve the original diagnostics on any recurrence. Keep four-client testing on hold. The local four-player checklist is now 192 rows including 17 new shared UI cases, all on hold. Nine network scenarios still require three fresh repeats each after clearance.
+
+### Open work and evidence needed
+
+- **Departure and missing players.** Track P2 health, location, removal reason and seat through departure and the first road frame. Prior agreement at summary does not distinguish death from loss of control. Repeat all car, edge, indoor, ladder, both garage and Zombo Town paths with missing, dead, late and multiple absent players. Include Stay, Just GO, ties, simultaneous exits and switching vehicles.
+- **Combat and presentation.** Attribute damage and ammo once per hit under loss. Confirm attack history on new guest draws, unmarked frames, recovery, short effects older than 200 ms, order, direction cues, hit pause, camera shake, rain, doors and spectator lighting. The simulator does not provide realistic queue growth. Test peers under asymmetric congestion.
+- **Inventory and control.** Complete timed release, range, death, ballot, disconnect and transition cases on live menus. Verify physical pointer and controller drags, conflicting independent moves, trunk checkpoint and trash, same pickups, last resources, thrown furniture and default actions. Prove selection, camera, prediction, vote, equipment, leader and spectator continuity across reordered passenger rows, recruits, pets and death. Check all ID-bearing screens and track text-only views separately.
+- **Recovery and campaign.** Test each transition with reconnect, skip, timeout, new join, host drop and five-second resume. Include NPC trades during interruption, full-run rewards and replay, a natural Canada ending, both defeat options, save, resume, changing account and slot reuse. Local recovery tests have no real Cloud coverage.
+- **Platform.** No release credit for short, muted same-PC tests. Repeat extended memory and frame pacing runs, audio, controllers, focus and resolutions on matching private candidates. Verify the real Steam route manually. Test profile migration, installation, update, interrupted rollback, uninstall and provenance from a clean staging area. Do not migrate a shared journal automatically. Review generated package hashes before distribution.
+
 ## Title smoke and spectator follow-up
 
 A controlled single-process title test failed on the absent test word dr-qa-title. The earlier merged baseline removed its registration. A read-only local smoke observer now verifies the title controls. Fresh production smoke and title scripts passed. This specific QA error does not explain the historical VM lookup failures.
