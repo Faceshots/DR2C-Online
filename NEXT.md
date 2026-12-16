@@ -1,5 +1,9 @@
 # Where we left off
 
+## P84 | Repeatable indoor door pilot
+
+Two random openings gave zero traversals. The parking deck also blocked the walkers on wrecks. Start the doors scenario at the native House on the Road region with normal locks. This affects the test setup only. At 300 ms simulated RTT, 30 ms jitter each way and 5 percent loss, two four-seat runs recorded 436 and 122 crossings. In the second run, P3 reversed into the old room twice within 500 ms. A shared LEAVING vote interrupted one preview and spectator handoff interrupted the other. Neither lease expired. Keep those transitions and two view changes in the first run separate from generic lag rollbacks. Room effect and individual hit attribution remain open.
+
 ## P84 | Vehicle view and seat count
 
 The guest now bridges nearby switches between a survivor, a rider and the shared native camera. Keep mouse aim aligned while disembarking. Do not smooth the first frame, different rooms or actors, a long gap or an unrelated teleport. No transport, simulation or protocol change. Three local seats measured a 62.75 pixel target switch as 2.54 and 2.98 pixels on the transition frame. The seated count was 20 game pixels low. The corrected text measured at display row 314 on all three views. P1 then died outside, both survivors departed and all screens reached the summary. Continuing from that summary remains open.

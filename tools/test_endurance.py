@@ -212,6 +212,14 @@ Save-SeatFailure 'duplicate'
                                           seconds=47, unverified_clocks=[1]))
             self.assertIn('unverified_clock', result['issues'])
 
+    def test_doors_start_indoors_with_native_locks(self):
+        actions, env = e.environment('doors', 4, 1, False, 30, 123, 'fake')
+        self.assertIn('events/inner/region/easyopen1.df', actions)
+        self.assertNotIn('dr-qa-open', actions + env)
+        self.assertIn('2:DRTC_TEST_GUEST_DOOR=1', env)
+        self.assertIn('3:DRTC_TEST_GUEST_DOOR=1', env)
+        self.assertNotIn('easyopen1', e.environment('combat', 4, 1, False, 30, 123, 'fake')[0])
+
     def test_open_doors_is_opt_in(self):
         actions, env = e.environment('reversals', 2, 1, False, 60, 77505, 'fake')
         self.assertNotIn('dr-qa-open', actions + env)

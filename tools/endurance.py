@@ -76,6 +76,10 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
         # Use an indoor opening with a walkable entrance. Vehicle departures
         # have their own driver. Leave all subsequent road choices natural.
         actions += '|21500:road{ "events/stomach/multistory.df" $load-region to-mission }'
+    if kind == 'doors':
+        # Random openings can strand both walkers outdoors. Use the native
+        # House on the Road region. No doors are forced open.
+        actions += '|21500:road{ "events/inner/region/easyopen1.df" $load-region to-mission }'
     if kind in ('combat', 'crowd'):
         # Secondary walkers normally operate nearby doors and board the car.
         # A passenger can then end the mission before the second setup.
