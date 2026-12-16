@@ -3140,6 +3140,11 @@ static void test_route_input(uint8_t *hero){
     static uint64_t start,next,note;
     static int previous=-1,goal=-1,object=-1,tx,ty,door_dir=-1;
     static bool seen[200];
+    // A tile centre can be free even when the path to it clips a prop.
+    // On a sustained stall, try another route without moving the actor.
+    static int blocked[8],cursor,waypoint=-1;
+    static uint64_t progress;
+    static float anchor_x,anchor_y;
     static bool routed;
     static float dx,dy;
     if(!epoch||!hosting||hero[4]>=200||!room_built(hero[4])||vote_showing()||hold_since||
@@ -3235,6 +3240,17 @@ static void test_route_input(uint8_t *hero){
             for(int y=0;y<h;y++)if(std::abs(y*16+8-*(float*)(t+0x30))<ry+4)
                 for(int x=0;x<w;x++)if(std::abs(x*16+8-*(float*)(t+0x2c))<rx+4)prev[y*w+x]=-2;
         }
+        if(change||std::hypot(px-anchor_x,py-anchor_y)>4.f){
+            if(change){std::fill_n(blocked,8,-1);cursor=0;}
+            anchor_x=px;anchor_y=py;progress=now;
+        }else if(now-progress>=1250){
+            if(waypoint>=0&&waypoint<w*h&&waypoint!=from&&waypoint!=to){
+                blocked[cursor++%8]=waypoint;
+                log_line("test: route retry around stalled tile");
+            }
+            progress=now;
+        }
+        for(int id:blocked)if(id>=0&&id<w*h&&id!=from&&id!=to)prev[id]=-2;
         prev[to]=-1;prev[from]=from;queue[0]=from;
         for(int head=0,tail=1;head<tail&&prev[to]<0;head++){
             int n=queue[head];
@@ -3246,6 +3262,8 @@ static void test_route_input(uint8_t *hero){
         }
         int k=to;
         if(prev[k]>=0)while(k!=from&&prev[k]!=from)k=prev[k];
+        waypoint=k;
+        if(prev[k]<0)std::fill_n(blocked,8,-1);
         dx=(k==to?tx:k%w*16+8)-px;dy=(k==to?ty:k/w*16+8)-py;
         if(door_dir>=0&&std::hypot(tx-px,ty-py)<22){
             constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};
