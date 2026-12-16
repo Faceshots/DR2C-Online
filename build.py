@@ -214,6 +214,12 @@ def main():
             mode = ["-DDRTC_MISSION_QA", "-DDRTC_ROAD_BENCH"] if args.road_bench and name == "dr_online.dll" else ["-DDRTC_PRODUCTION_BUILD"]
             run(*cxx, flag, *mode, "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
                 "mouse.obj", "-lbcrypt", "-lopengl32", "-lwinhttp", "-o", name)
+            if "-DDRTC_PRODUCTION_BUILD" in mode:
+                image = (stage / name).read_bytes().replace(b"\x00", b"")
+                for key in (b"DRTC_TEST_", b"DRTC_FAKE_", b"DRTC_QA_", b"DRTC_UPDATE_API",
+                            b"DRTC_UPDATE_NO_RESTART", b"--net-sim-test"):
+                    if key in image:
+                        raise ValueError(f"Development control {key!r} in {name}")
         if args.road_bench:
             manifest["version"] += "-road-bench"
         outputs = {"steam-entry.exe", *native}

@@ -1,5 +1,9 @@
 # Where we left off
 
+## Production controls
+
+The shipping DLL and probe now use an environment allowlist. The build rejects test, fake-network, automation and update override markers. The dedicated test build retains them. The real Steam probe no longer offers simulated traffic. Both production targets passed marker checks. Verify pinned local launcher smoke scripts separately. No real Steam or local installation tests.
+
 ## Account recovery and historical startup evidence
 
 Profile and Cloud staging roots now use the same per-account digest. The local Steam identity check can work offline with an initialized client. A missing identity stops ordinary launch. No legacy profile, pending restore or local character library is silently assigned to a new account. Plan an owner-confirmed migration before release. Disposable PowerShell checks passed account isolation, interrupted restore, copied and damaged journals, rollback copy, preferences and disabled sync. Genuine Cloud, offline account detection and direct-install paths remain unverified.

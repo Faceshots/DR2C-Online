@@ -14,6 +14,19 @@
 #include "isteamfriends.h"
 #include <vector>
 #include <algorithm>
+// Production admits only launch configuration and the stock local smoke hook.
+// Evaluate the literal at compile time so even unused automation keys stay out
+// of the shipping image. The road bench deliberately keeps the full environment.
+#if !defined(DRTC_ROAD_BENCH) && !defined(DRTC_STEAM_TRANSPORT_QA)
+#include <string_view>
+static constexpr bool release_key(std::string_view key){
+    return key=="APPDATA"||key=="DRTC_ONLINE_CONFIG"||key=="DRTC_ONLINE_FINGERPRINT"||
+           key=="DRTC_NO_UPDATE_CHECK"||key=="DRTC_RARE_QA_FILE";
+}
+static_assert(!release_key("DRTC_TEST_EVAL")&&!release_key("DRTC_QA_ROAD_AUTOPICK")&&
+              !release_key("DRTC_FAKE_STEAM")&&!release_key("DRTC_UPDATE_API"));
+#define getenv(key) (release_key(key)?(std::getenv)(key):nullptr)
+#endif
 #include "protocol.h"
 #include "light_governor.h"
 #include "trunk_layout.h"
@@ -1650,7 +1663,9 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_stop(){
 #ifdef DRTC_STEAM_TRANSPORT_QA
 #define DRTC_MISSION_QA 1
 #endif
+#if defined(DRTC_STEAM_TRANSPORT_QA) || defined(DRTC_ROAD_BENCH)
 #include "../../tests/steam_lobby_loopback.h"
+#endif
 #ifdef DRTC_STEAM_TRANSPORT_QA
 #include "../../tests/light_queue_qa.h"
 #undef DRTC_MISSION_QA
@@ -1679,6 +1694,7 @@ int main(int argc,char **argv){
         dr_online_stop();if(shutdown)shutdown();return passed?0:5;
     }
 #endif
+#if defined(DRTC_STEAM_TRANSPORT_QA) || defined(DRTC_ROAD_BENCH)
     bool host_test=argc>1&&!strcmp(argv[1],"--host-test");
     bool net_sim_test=argc>1&&!strcmp(argv[1],"--net-sim-test");
     if(argc>1&&!strcmp(argv[1],"--net-sim-test-bench-traffic")){net_sim_test=true;probe_bench_traffic=true;}
@@ -1686,15 +1702,21 @@ int main(int argc,char **argv){
         bool sim_ok=test_network_conditions_and_flood();
         dr_online_stop();if(shutdown)shutdown();return sim_ok?0:5;
     }
+#else
+    constexpr bool host_test=false;
+    if(argc>1&&strcmp(argv[1],"--probe")){dr_online_stop();if(shutdown)shutdown();return 2;}
+#endif
     if(ok){for(int i=0;i<1000;i++){dr_online_tick();if(host_test&&!lobby_id&&!pending_call&&i%25==0&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current)command=1;
         if(host_test&&private_listener_created)break;Sleep(20);}}
     bool passed=ok&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current&&(!host_test||(private_listener_created&&lobby_id&&p_SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit(matchmaking,lobby_id)==4));
+#if defined(DRTC_STEAM_TRANSPORT_QA) || defined(DRTC_ROAD_BENCH)
     if(host_test&&passed){
         bool local=test_local_party();
         char file[MAX_PATH];snprintf(file,sizeof(file),"%s\\steam-lobby-test.json",save_dir);
         if(FILE *f=fopen(file,"w")){fprintf(f,"{\"four_steam_lobby_seats\":true,\"three_local_connections\":%s,\"external_peer_tested\":false}\n",local?"true":"false");fclose(f);}
         passed=local;
     }
+#endif
     dr_online_stop();if(shutdown)shutdown();return passed?0:4;
 }
 #endif
