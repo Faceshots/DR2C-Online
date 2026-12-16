@@ -24,6 +24,8 @@ struct RenderPose {
 #ifdef DRTC_ROAD_BENCH
     uint8_t phase_source=0;
     uint8_t gap_left=0,gap_right=0;
+    uint32_t left_tick=0,right_tick=0;
+    uint8_t left_phase=0,right_phase=0;
     uint8_t windup_span=0,windup_end=0,windup_offset=0;
     uint16_t windup_ms=0;
     bool windup_sparse=false;
@@ -568,6 +570,10 @@ struct RemoteInterpolation {
         if(ordinary||windup){
             render->pose_tick=a.tick+uint32_t(std::lround(alpha*span));
             render->phase=phase_at(a,b,render->pose_tick);
+#ifdef DRTC_ROAD_BENCH
+            render->left_tick=a.tick;render->right_tick=b.tick;
+            render->left_phase=a.phase;render->right_phase=b.phase;
+#endif
             if(!render->phase&&committed&&committed->epoch==epoch&&committed->room==room&&committed->number==last_frame){
                 render->phase=gap_phase(a,b,render->pose_tick,committed->tick,raw.weapon);
 #ifdef DRTC_ROAD_BENCH

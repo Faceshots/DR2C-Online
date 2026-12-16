@@ -143,6 +143,16 @@ static void trace_stop(const MenuState &v){
         unsigned(v.weapons[0][0]),unsigned(v.weapons[0][1]),unsigned(v.weapons[0][2]),
         unsigned(v.weapons[1][0]),unsigned(v.weapons[1][1]),unsigned(v.weapons[1][2]));
     log_line(msg);
+    // Separate line preserves the existing two-seat tooling. Include a revision
+    // so repeated draws cannot accidentally compare different snapshots.
+    for(int seat=0;seat<4;++seat){
+        snprintf(msg,sizeof(msg),"test: slot state %u %u %u %u %u %u %u %u %u %u %u %u",
+            unsigned(v.epoch),unsigned(v.revision),unsigned(seat+1),unsigned(v.deployed),
+            unsigned(v.slots[seat]),unsigned(v.bound[seat]),
+            unsigned(v.weapons[seat][0]),unsigned(v.weapons[seat][1]),unsigned(v.weapons[seat][2]),
+            unsigned(v.stacks[seat][0]),unsigned(v.stacks[seat][1]),unsigned(v.stacks[seat][2]));
+        log_line(msg);
+    }
 }
 #endif
 static void refresh(){

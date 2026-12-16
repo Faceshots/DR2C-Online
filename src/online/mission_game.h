@@ -549,6 +549,7 @@ static bool get_in_car(int seat,uint8_t *t){
 // script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
 #ifdef DRTC_ROAD_BENCH
+static void test_route_input(uint8_t *hero);
 static uint32_t walk_epoch,entry_epoch;
 static float entry_x,walk_y;
 static uint64_t walk_started;
@@ -717,6 +718,7 @@ static void read_human_input(uint8_t *t){
     if(seat<1||!seats[seat].id){
         FN(0x45ea80,void,uint8_t*)(t);
 #ifdef DRTC_ROAD_BENCH
+        if(seat==0&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROUTE"))test_route_input(t);
         if(seat==0&&walk_epoch&&walk_epoch==epoch&&entry_epoch==epoch&&test_walk_exit()){
             const auto elapsed=GetTickCount64()-walk_started;
             if(vote_showing()||t[4]!=1||elapsed>=4000)walk_epoch=0;
@@ -3128,6 +3130,160 @@ static bool send_room_signs(Peer &p){
 static bool survivor_solid(uint8_t *hero,int x,int y){
     return FN(0x447240,int,float,float,uint8_t*)(float(x*16+8),float(y*16+8),hero)!=0;
 }
+#ifdef DRTC_ROAD_BENCH
+// Opt-in, isolated road bench. Route through existing rooms using normal
+// movement, doors and Use. Never create a door or move an entity directly.
+static void test_route_input(uint8_t *hero){
+    using road_bench::SplitExit;
+    static const auto route=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
+    static uint32_t first;
+    static uint64_t start,next,note;
+    static int previous=-1,goal=-1,object=-1,tx,ty,door_dir=-1;
+    static bool seen[200];
+    static bool routed;
+    static float dx,dy;
+    if(!epoch||!hosting||!room_built(hero[4])||vote_showing()||hold_since||
+       (route!=SplitExit::Garage&&route!=SplitExit::Sewer))return;
+    const auto now=GetTickCount64();
+    if(!first){first=epoch;start=now;}
+    if(epoch!=first||now-start<3100||now-start>95000)return;
+    const int here=hero[4];
+    const float px=*(float*)(hero+0x2c),py=*(float*)(hero+0x30);
+    const auto grid=resident_grid(here);
+    if(grid.w>96||grid.h>96||!here||!(px>=0&&px<16*grid.w&&py>=0&&py<16*grid.h))return;
+    if(previous!=here||now>=next){
+        const bool change=previous!=here;
+        previous=here;next=now+80;
+        seen[here]=true;routed=false;
+        if(goal<0||change){
+            goal=-1;
+            for(int id=1;id<=Capacity;id++){
+                auto t=thing(id);
+                if(field(t,0)!=id||!t[4]||!room_built(t[4])||!*(void**)(t+0x94))continue;
+                if(change){
+                    char q[145];snprintf(q,sizeof(q),"test: route object %d kind %d room %d rad %.1f %.1f",id,t[2],t[4],*(float*)(t+0xac),*(float*)(t+0xb0));log_line(q);
+                }
+                float rx=*(float*)(t+0xac),ry=*(float*)(t+0xb0);
+                if(route==SplitExit::Garage?(rx!=8||ry!=26):(rx!=4||ry!=4))continue;
+                goal=t[4];object=id;break;
+            }
+            if(change||goal>=0){
+                char l[120];snprintf(l,sizeof(l),"test: route room %d grid %d %d goal %d object %d",here,grid.w,grid.h,goal,object);log_line(l);
+            }
+        }
+        dx=dy=0;
+        door_dir=-1;
+        if(here==goal){
+            auto t=thing(object);
+            if(field(t,0)!=object||t[4]!=here||!*(void**)(t+0x94))return;
+            tx=int(*(float*)(t+0x2c));ty=int(*(float*)(t+0x30));
+        }else{
+            int queue[200]={here},step[200]{},sx[200]{},sy[200]{};
+            step[here]=-1;
+            int frontier=-1,unresolved_x=-1,unresolved_y=-1;
+            for(int head=0,tail=1;head<tail&&(goal<0||!step[goal]);head++){
+                int room=queue[head];
+                auto map=resident_grid(room);
+                for(int j=0;j<map.h;j++)for(int i=0;i<map.w;i++){
+                    auto tile=map.at(i,j);
+                    if(!tile||(tile[0]!=15&&tile[0]!=16))continue;
+                    int dest=tile[0xfa];
+                    if(change&&room==here){
+                        char q[128];snprintf(q,sizeof(q),"test: route link %d %d to %d at %u %u dir %u state %d",i,j,dest,tile[0xfc],tile[0xfd],tile[0xfb],int8_t(tile[0xe8]));log_line(q);
+                    }
+                    if(room==here&&(!dest||!room_built(dest)||(!tile[0xfc]&&!tile[0xfd]))&&
+                       !(room==1&&j>=map.h-2)&&(!dest||dest>=200||!seen[dest])&&unresolved_x<0){
+                        unresolved_x=i;unresolved_y=j;
+                    }
+                    if(!dest||dest>=200||step[dest]||!room_built(dest)||(!tile[0xfc]&&!tile[0xfd]))continue;
+                    queue[tail++]=dest;
+                    if(frontier<0&&!seen[dest])frontier=dest;
+                    step[dest]=room==here?dest:step[room];
+                    sx[dest]=room==here?i:sx[room];sy[dest]=room==here?j:sy[room];
+                }
+            }
+            int target=goal>0&&step[goal]?goal:frontier;
+            if(target>=0){tx=sx[target]*16+8;ty=sy[target]*16+8;}
+            else if(unresolved_x>=0){tx=unresolved_x*16+8;ty=unresolved_y*16+8;}
+            else{if(change)log_line("test: route no link");return;}
+            door_dir=grid.at(sx[goal],sy[goal])[0xfb]&3;
+        }
+        if(tx<0||ty<0||tx>=grid.w*16||ty>=grid.h*16)return;
+        const int w=grid.w,h=grid.h,from=int(py/16)*w+int(px/16),to=ty/16*w+tx/16;
+        std::vector<int> prev(w*h,-1),queue(w*h);
+        const int old=FN(0x47d2e0,int,int)(here);
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            auto tile=grid.at(x,y);
+            if(!tile||tile[0]==15||tile[0]==16||survivor_solid(hero,x,y))prev[y*w+x]=-2;
+        }
+        FN(0x47d2e0,int,int)(old);
+        for(int id=1;id<=Capacity;id++){
+            auto t=thing(id);
+            if(id==object||field(t,0)!=id||t[2]!=3||t[4]!=here||field(t,0x54))continue;
+            float rx=*(float*)(t+0xac),ry=*(float*)(t+0xb0);
+            if(!(rx>=6&&rx<96&&ry>=3&&ry<96))continue;
+            for(int y=0;y<h;y++)if(std::abs(y*16+8-*(float*)(t+0x30))<ry+4)
+                for(int x=0;x<w;x++)if(std::abs(x*16+8-*(float*)(t+0x2c))<rx+4)prev[y*w+x]=-2;
+        }
+        prev[to]=-1;prev[from]=from;queue[0]=from;
+        for(int head=0,tail=1;head<tail&&prev[to]<0;head++){
+            int n=queue[head];
+            for(int d:{-w,w,1,-1}){
+                int k=n+d;
+                if(k<0||k>=w*h||prev[k]!=-1||std::abs(n%w-k%w)>1)continue;
+                prev[k]=n;queue[tail++]=k;
+            }
+        }
+        int k=to;
+        if(prev[k]>=0)while(k!=from&&prev[k]!=from)k=prev[k];
+        dx=(k==to?tx:k%w*16+8)-px;dy=(k==to?ty:k/w*16+8)-py;
+        if(door_dir>=0&&std::hypot(tx-px,ty-py)<22){
+            constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};
+            dx=fx[door_dir]?float(fx[door_dir])*9:tx-px;
+            dy=fy[door_dir]?float(fy[door_dir])*9:ty-py;
+        }
+        if(now>=note||change){
+            note=now+1000;char l[150];
+            snprintf(l,sizeof(l),"test: route step %d pos %.0f %.0f target %d %d via %d %d path %d",here,px,py,tx,ty,k%w,k/w,prev[to]>=0);log_line(l);
+        }
+        const float len=std::hypot(dx,dy);
+        if(len>0){dx/=len;dy/=len;}
+        routed=true;
+    }
+    *(float*)(hero+0x16c)=dx;*(float*)(hero+0x170)=dy;
+    if(dx||dy)*(float*)(hero+0x158)=FN(0x41d4e0,float,float,float)(dx,dy);
+    if(!routed||std::hypot(tx-px,ty-py)>24)return;
+    const bool use=now%200<80;
+    *(uint32_t*)(hero+0x260)=use?4:0;
+    // Host input was synthesized after the native input read. Use the
+    // same in-reach door operations as the guest input path.
+    if(door_dir>=0&&!hero[0x64]&&toward_door(dx,dy,door_dir)&&
+       touches_door(px,py,dx,dy,tx/16,ty/16,16.f)){
+        const int old=FN(0x47d2e0,int,int)(here);
+        auto tile=FN(0x47d730,uint8_t*,int,int)(tx/16,ty/16);
+        if(tile&&tile[0]==16&&tile[0xe8]==1&&use&&!(field(hero,0x264)&4)){
+            *(uint32_t*)(hero+0x270)=0;
+            FN(0x4683e0,int,uint8_t*,void*,int,int)(hero,tile,tx/16,ty/16);
+            log_line("test: route used closed door");
+        }else if(tile&&can_enter_link(tile[0],int8_t(tile[0xe8]))){
+            with_owner(hero,[&]{return FN(0x454b20,int,uint8_t*,void*,int,int)(hero,tile,tx/16,ty/16);});
+        }
+        FN(0x47d2e0,int,int)(old);
+        return;
+    }
+    if(use&&!(field(hero,0x264)&4)){
+        *(uint32_t*)(hero+0x270)=0x8000a1feu;
+        *(uint32_t*)(hero+0x274)=*(uint32_t*)0x530320;
+        if(here==goal&&object>0){
+            auto target=FN(0x45b9b0,uint8_t*,uint8_t*,int)(hero,8);
+            if(target==thing(object)&&target[4]==here&&*(void**)(target+0x94)){
+                *(uint32_t*)(hero+0x270)=0;
+                log_line("test: natural exit selected");open_dialogue(target,hero);
+            }
+        }
+    }
+}
+#endif
 // One room's cells as publish() computes them, with the solid bit for `hero`.
 // The tile at column x, row y of the selected room. _wet_draw draws its ripple unless _is_pos_solid (0x447940)
 // holds at the tile centre, where it still draws when tile +0xe5 is 10 and the tile above has a type.
@@ -3274,6 +3430,29 @@ static void send_location_terrain(){
         if(watched<4 && survivor[watched]){
             const int room=survivor[watched][4];
             if(room<TerrainRooms && o.sent_rooms[room]){
+#ifdef DRTC_ROAD_BENCH
+                if(seat==1&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STOP_TRACE")&&animlog::enabled()){
+                    static uint64_t last_probe;
+                    const auto now=GetTickCount64();
+                    const auto map=resident_grid(room);
+                    if(now-last_probe>=125&&map.base){
+                        last_probe=now;
+                        const int cx=int(*(float*)(survivor[watched]+0x2c)/16);
+                        const int cy=int(*(float*)(survivor[watched]+0x30)/16);
+                        if(auto log=animlog::open(save_dir)){
+                            fprintf(log,"LQ,%llu,%u,%d,%d,%d,%d,%d,%d\n",(unsigned long long)now,epoch,room,cx,cy,watched,map.w,map.h);
+                            for(int j=std::max(0,cy-14);j<std::min(map.h,cy+15);j++)
+                            for(int i=std::max(0,cx-18);i<std::min(map.w,cx+19);i++){
+                                auto tile=map.at(i,j);
+                                if(!tile)continue;
+                                drlight::Corners c{};memcpy(&c,tile+0x84,sizeof(c));
+                                if(!drlight::valid(c)||!drlight::lit(c))continue;
+                                fprintf(log,"LC,%d,%d,%.5f,%.5f,%.5f\n",i,j,c.rgb[0][0],c.rgb[0][1],c.rgb[0][2]);
+                            }
+                        }
+                    }
+                }
+#endif
                 const auto tint=read_room_tint(room);
                 const bool changed=drlight::valid(tint)&&drlight::tint_changed(tint,o.last_tint);
                 if(changed && send_terrain(p,Type::RoomTint,&tint,sizeof(tint))){
@@ -5586,6 +5765,11 @@ static void render(){
                         }
                         if(can_track)animlog::event(animlog::open(save_dir),monotonic_us(),"z-tick",
                             a.id,int(body.pose_tick),int(a.generation));
+                        if(can_track&&body.left_tick&&(attack||body.left_phase>1||body.right_phase>1)){
+                            auto *log=animlog::open(save_dir);
+                            animlog::event(log,now_us,"z-left",int(body.left_tick),int(body.left_phase)-1,estimated);
+                            animlog::event(log,now_us,"z-right",int(body.right_tick),int(body.right_phase)-1,attack);
+                        }
                         if(can_track&&body.gap_left)animlog::event(animlog::open(save_dir),monotonic_us(),
                             "z-pair",int(body.gap_left)-1,int(body.gap_right)-1,int(body.phase_source));
                         if(can_track&&body.phase_source)animlog::event(animlog::open(save_dir),monotonic_us(),
