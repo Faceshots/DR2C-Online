@@ -1,5 +1,11 @@
 # Where we left off
 
+## Account recovery and historical startup evidence
+
+Profile and Cloud staging roots now use the same per-account digest. The local Steam identity check can work offline with an initialized client. A missing identity stops ordinary launch. No legacy profile, pending restore or local character library is silently assigned to a new account. Plan an owner-confirmed migration before release. Disposable PowerShell checks passed account isolation, interrupted restore, copied and damaged journals, rollback copy, preferences and disabled sync. Genuine Cloud, offline account detection and direct-install paths remain unverified.
+
+No crash-cause patch. The preserved logs show nested local compilation at two failures and ordinary lookups at two others. Matching on-disk scripts after failure do not explain the in-memory state. No evidence attributes this to concurrent edits. Keep capture and the four-seat hold until the cause is known. The fourth-join panel and scripted departure fault remain independent investigations.
+
 ## Release package boundary
 
 tools/package.py rejects unknown paths, links, duplicate manifest keys, private markers, missing inputs and hash mismatches. It stages only 25 mod files plus two licenses and verifies the final ZIP before replacement. Seven tests cover synthetic contamination and clean packaging. The tracked tree matched the expected set. Always package after the production build, before restoring the four generated files. This is a preventative change for future archives.
