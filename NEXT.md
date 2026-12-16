@@ -1,5 +1,9 @@
 # Where we left off
 
+## Release package boundary
+
+tools/package.py rejects unknown paths, links, duplicate manifest keys, private markers, missing inputs and hash mismatches. It stages only 25 mod files plus two licenses and verifies the final ZIP before replacement. Seven tests cover synthetic contamination and clean packaging. The tracked tree matched the expected set. Always package after the production build, before restoring the four generated files. This is a preventative change for future archives.
+
 ## Protocol 82 | Invite privacy
 
 A 130-bit random code expires ten minutes after creation. The guest sends a challenge proof bound to the lobby, content, both identities and connection nonce. No secret is logged or put in member data. The individual Steam friend list replaces an overlay that did not identify the invitee. Access still depends on authenticated Steam membership. Fresh code joined and stale code was refused after refresh on separate muted two-copy trials. The first stale trial missed its file clipboard and was discarded. Repeat on real Steam and recheck explicit single-use grants and reconnect after final tightening.

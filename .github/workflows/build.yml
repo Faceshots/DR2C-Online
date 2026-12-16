@@ -32,6 +32,8 @@ jobs:
           if (-not (Test-Path "$env:RUNNER_TEMP\sdk\public\steam\steam_api.h")) { throw 'Steamworks headers missing' }
       - name: Build (runs the protocol tests first)
         run: python build.py --zig "$RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" --headers "$RUNNER_TEMP/sdk/public/steam"
+      - name: Reject release tree contamination
+        run: python tools/test_package.py
       - uses: actions/upload-artifact@v4
         with:
           name: dr_online.dll
