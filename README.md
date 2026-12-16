@@ -2,17 +2,17 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
-## 2.7.0 · Protocol 77
+## 2.8.0 · Protocol 86
 
-Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.7.0. Each player needs their own Steam copy of the game.
+Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.8.0. Each player needs their own Steam copy of the game.
 
-This version includes friend codes, NPC dialogue, improved guest movement and combat, room transitions, and a five-second countdown after reconnecting. Severe jitter can still cause visible corrections.
+This release includes shared equipment and roster updates, trader and room lighting fixes, a reconnection countdown, safer code admission and optional Windows DEP. Only join hosts you trust. Codes expire after ten minutes. Severe jitter can still cause visible corrections.
 
-The player ZIP is the same production build as [Death Road Together](https://github.com/SicksSens3/death-road-together/releases/tag/v2.7.0). Its in-game updater uses that shared release feed. For a source build run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH to regenerate the overlay and manifest. The checked-in preview binaries and ZIPs below are historical.
+The player ZIP is the same production build as [Death Road Together](https://github.com/SicksSens3/death-road-together/releases/tag/v2.8.0). Its in-game updater uses that shared release feed. For a source build run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH to regenerate the overlay and manifest. The checked-in preview binaries and ZIPs below are historical.
 
 See the [Death Road Together license](LICENSE-Death-Road-Together.md) for its code.
 Its artwork, audio and other non-code material remain all rights reserved.
-The [DR2C-Online license and required notice](LICENSE) remain in place.
+See the [project license](LICENSE) and [DR2C-Online attribution and terms](LICENSE-DR2C-Online.md).
 
 The instructions below describe the historical Protocol 29 preview.
 

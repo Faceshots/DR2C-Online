@@ -1,19 +1,3 @@
-# DR2C-Online project license
-
-Faceshots licenses the original DR2C-Online source code, scripts and their compiled forms under the PolyForm Noncommercial License 1.0.0 reproduced below.
-
-Required Notice: DR2C-Online (Death Road to Canada Online Mod) by Faceshots. Copyright 2026 Faceshots. https://github.com/Faceshots/DR2C-Online
-
-When you distribute any part of the covered software, including in a fork, modified build or another mod, give each recipient the credit line above and a copy of the PolyForm terms or their official URL. You may copy and include this license and the credit notice with your distribution.
-
-Faceshots' original artwork, embedded sprite data, audio and documentation may be used to install, play and test the mod. Separate reuse or redistribution of those materials requires permission, except for the license and notice as described above. The game, Steam components and third-party contributions retain their respective owners' terms. Death Road Together retains its rights in the seeded dripping vote artwork and animated d20.
-
-I, Faceshots, give SicksSens3/death-road-together permission to use, modify and publish DR2C-Online 0.5.0 and later.
-
-When distributing material from this version under that permission, include the same project credit line. This grant covers material that Faceshots has authority to license.
-
----
-
 # PolyForm Noncommercial License 1.0.0
 
 <https://polyformproject.org/licenses/noncommercial/1.0.0>
@@ -34,7 +18,7 @@ The licensor grants you an additional copyright license to distribute copies of 
 
 You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
 
-> Required Notice: DR2C-Online (Death Road to Canada Online Mod) by Faceshots. Copyright 2026 Faceshots. https://github.com/Faceshots/DR2C-Online
+> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
 
 ## Changes and New Works License
 
