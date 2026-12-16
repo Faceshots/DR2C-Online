@@ -2784,6 +2784,17 @@ int main(int argc,char **argv){
         CHECK(RemoteInterpolation::phase_at(a,b,0)==39);
         b.phase=21;CHECK(!RemoteInterpolation::phase_at(a,b,0));
         CHECK(RemoteInterpolation::phase_at(a,b,1)==21);
+        {
+            auto older=a,left=a,right=b;
+            older.tick=19;older.at=100;older.phase=attack_phase(4);
+            left.tick=21;left.at=133;left.phase=attack_phase(2);
+            right.tick=23;right.at=166;right.phase=attack_phase(0);
+            CHECK(RemoteInterpolation::tail_phase(older,left,right,22)==attack_phase(1));
+            CHECK(!RemoteInterpolation::tail_phase(older,left,right,21));
+            older.phase=attack_phase(13);CHECK(!RemoteInterpolation::tail_phase(older,left,right,22));
+            older.tick=20;older.phase=attack_phase(3);CHECK(RemoteInterpolation::tail_phase(older,left,right,22)==attack_phase(1));
+            right.at=190;CHECK(!RemoteInterpolation::tail_phase(older,left,right,22));
+        }
         // P77 100 ms jitter trace. A reliable sample of the drawn tick
         // overrides a late cut, including a confirmed return to idle.
         a.tick=3521;b.tick=3523;a.at=500;b.at=533;

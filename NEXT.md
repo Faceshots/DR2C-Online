@@ -1,5 +1,9 @@
 # Where we left off
 
+## Zombie attack history
+
+In 159 archived labels outside the original analysis, 8,662 of 8,665 occurrences of the 4,3,2,?,0 pattern ended with a hidden 1. Three were 0. Only infer that visual tick with recent same-generation history and an ordinary two-tick gap. Exact observations and the committed scene win. This improves a narrow ambiguous case. It is not an overall animation agreement score. Validate in new live captures.
+
 ## NPC actions through recovery
 
 The command barrier now includes NPC choices. The host ends safe dialogue sessions as recovery starts, and verifies seat, live actor, NPC type, room and range before running the native choice. Native handlers still own resource checks. Exercise an interrupted trade and the last shared supply with a third seat before crediting gameplay.

@@ -448,6 +448,15 @@ struct RemoteInterpolation {
         if(a.phase==attack_phase(59)&&b.phase==attack_phase(20))return attack_phase(58);
         return 0;
     }
+    // Only infer the single missing visual tick at the end of a regular
+    // countdown. An abrupt cut or earlier pause remains on the fallback clock.
+    static uint8_t tail_phase(const Pose &prev,const Pose &a,const Pose &b,uint32_t tick){
+        if(a.phase!=attack_phase(2)||b.phase!=attack_phase(0)||tick-a.tick!=1||
+           b.tick-a.tick!=2||b.at<=a.at||b.at-a.at>50||a.at<=prev.at||a.at-prev.at>50)return 0;
+        const auto gap=a.tick-prev.tick;
+        if((gap!=1&&gap!=2)||prev.phase!=attack_phase(2+gap))return 0;
+        return attack_phase(1);
+    }
     // A partial countdown alone cannot locate the end of a hold. Require
     // the preceding held pose and a following uninterrupted countdown in
     // the same actor history. Never delay rendering to wait for either.
@@ -581,6 +590,12 @@ struct RemoteInterpolation {
                 if(span==2&&render->pose_tick==a.tick+1&&a.phase&&b.phase){
                     render->gap_left=a.phase;render->gap_right=b.phase;
                 }
+#endif
+            }
+            if(!render->phase&&ordinary&&span==2&& &a!=e.poses){
+                render->phase=tail_phase(*(&a-1),a,b,render->pose_tick);
+#ifdef DRTC_ROAD_BENCH
+                if(render->phase)render->phase_source=6;
 #endif
             }
             if(!render->phase&&ordinary&&span>=2&& &a!=e.poses&& &b+1<e.poses+e.count){
