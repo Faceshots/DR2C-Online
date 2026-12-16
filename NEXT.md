@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Four-player inventory and road redraws
+
+The owner reopened isolated four-player qualification. Keep stable publication on hold. The earlier startup failures are unexplained. Preserve copies on the first diagnostic. The historical four-seat hold below is superseded for these local runs. The earlier stack is now in 14 draft PRs through #148. No stable distribution.
+
+On the Gear tab the ping columns overlapped the tabs and title scenery showed pink through guest panels. Skip ping drawing in the inventory state and skip title scenery there for guests in a party. The 300 ms RTT, 30 ms jitter four-seat repeat showed clean headings and matching dark backgrounds. All four logs agreed on the reordered roster and four equipment rows. Each guest received every road update. P2 skipped drawing two and P3 skipped one. No shared sequence disagreed. The prior destination race also showed receipt before a panel covered the HUD. There is no receipt trace for the older garage capture, so its cause remains open. Bench build passed 60,714 checks and both packet suites.
+
 ## P84 | Optional local profile import
 
 Launch Online.ps1 -ImportLegacyProfile copies only eligible durable progression from the previous online Profile directory to the active verified account, then returns before gameplay or Cloud transfer. Invoke only for the known owner of that old profile. Normal launch does not infer ownership. An existing Cloud base, account progress, pending restore, mismatched claim or changed active account blocks import. Preferences, journals and other local files are excluded. The source stays in place. A prior account claim cannot be reused by a second account.

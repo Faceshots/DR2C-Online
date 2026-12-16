@@ -773,6 +773,8 @@ static void __cdecl title_scenery(){
     // A safe trader opens a native event panel over the guest's mission.
     // The title road is still resident, but is not this panel's backdrop.
     if(npcdlg::guest_viewing()&&eventvote::modal())return;
+    // The guest title road can still be resident behind the inventory tabs.
+    if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
         FN(0x4512c0,void,void)();

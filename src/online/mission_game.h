@@ -4354,7 +4354,8 @@ static void draw_clock(const Frame &frame){
     FN(0x474b80,void,const char*,int)(text,1);
 }
 static void draw_ping_indicator(bool field){
-    if(!ping_enabled || !lobby_id)return;
+    // The inventory tabs occupy the whole header, including the host's three ping columns.
+    if(!ping_enabled || !lobby_id || state()==0x4d14ec)return;
     const auto now=GetTickCount64();
     const float native=*(float*)0x4d14ac;
     const float scale=std::max(1.f,std::floor(native));
