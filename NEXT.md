@@ -1,5 +1,11 @@
 # Where we left off
 
+## Title smoke and spectator follow-up
+
+A controlled single-process title test failed on the absent test word dr-qa-title. The earlier merged baseline removed its registration. A read-only local smoke observer now verifies the title controls. Fresh production smoke and title scripts passed. This specific QA error does not explain the historical VM lookup failures.
+
+The P84 natural sewer route reached the ladder, summary and following stop. P2 went from five health to one and the roster entry cleared 219 ms before selection. The guest switched to spectator, so no living-missing credit. At the next stop the left vehicle area was about five grayscale levels darker for the spectator while a nearby floor patch differed by under one. Inspect the watched actor and vehicle lighting separately. The test forced road rain. Do not credit natural weather.
+
 ## Protocol 84 | Native Gear fallback
 
 A three-seat P83 run showed two empty slots marked Kung Fu on the host and NONE on both guests. Projection omitted the native default action. It now carries a separately validated ID that cannot enter the movable item grid. A forced P84 repeat showed the correct labels on all three seats. The guests saw the same committed order after 171 and 187 ms with 150 ms one-way delay and 30 ms jitter. The holder and both observers retained their own equipment.
