@@ -76,6 +76,41 @@ inline uint32_t static_digest(uint32_t terrain,const std::vector<StaticCell>&cel
     const uint32_t seed=hash_bytes(terrain,&exit_edges,sizeof(exit_edges));
     return hash_bytes(seed,cells.data(),cells.size()*sizeof(StaticCell));
 }
+// Recover an isolated native point light from its strongest tile vertex.
+// For colour C, the engine evaluates C * (r^2/(r^2+d^2))^5. Its inverse
+// fifth root is quadratic in tile coordinates. Only emit a matching
+// neighbourhood. Overlapping or clipped samples can be ambiguous.
+inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+    const auto &center=sample[1][1];
+    int channel=0;
+    for(int c=1;c<3;c++)if(center[c]>center[channel])channel=c;
+    const float peak=center[channel];
+    if(!(peak>=.04f&&peak<=8.f))return false;
+    float z[3][3];
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        float value=sample[i][j][channel];
+        if(!(value>=.0001f&&value<=peak))return false;
+        z[i][j]=std::pow(value,-.2f);
+    }
+    const float a=z[1][1],k=(z[0][1]+z[2][1]+z[1][0]+z[1][2])*.25f-a;
+    if(!(k>.0001f))return false;
+    const float dx=(z[0][1]-z[2][1])/(4*k),dy=(z[1][0]-z[1][2])/(4*k);
+    const float r2=a/k-dx*dx-dy*dy;
+    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=.51f&&std::abs(dy)<=.51f))return false;
+    Emitter result{};
+    result.id=1;result.x=(x+dx)*16;result.y=(y+dy)*16;result.radius=std::sqrt(r2)*16;
+    const float scale=std::pow(a/(k*r2),5.f);
+    for(int c=0;c<3;c++){
+        result.rgb[c]=center[c]*scale;
+        if(!(result.rgb[c]>=0.f&&result.rgb[c]<=8.f))return false;
+    }
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        float u=i-1-dx,v=j-1-dy,f=r2/(r2+u*u+v*v),f2=f*f;
+        for(int c=0;c<3;c++)
+            if(!(std::abs(sample[i][j][c]-result.rgb[c]*f2*f2*f)<=.005f+.02f*peak))return false;
+    }
+    out=result;return true;
+}
 inline bool valid(const RoomTint& p){
     if(!p.epoch||p.room>=200||p.reserved||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
     if(p.precipitation<-10000||p.precipitation>10000||(p.room&&p.precipitation))return false;

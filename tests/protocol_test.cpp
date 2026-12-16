@@ -504,6 +504,29 @@ int main(int argc,char **argv){
         bad=fragment(4,0,13);CHECK(receiver.accept(bad,1,2));bad.cells[0].value.rgb[0][0]=.7f;
         CHECK(!receiver.accept(bad,1,2));CHECK(receiver.shown.head.seq==3);
         auto clear=fragment(5,0,0);clear.sources=0;CHECK(receiver.accept(clear,1,2)&&receiver.shown.cells.empty());
+        {
+            float patch[3][3][3]{};
+            const float cx=23.25f,cy=18.125f,radius=105.5f;
+            for(int x=0;x<3;x++)for(int y=0;y<3;y++){
+                float dx=(22+x-cx)*16,dy=(17+y-cy)*16;
+                float falloff=std::pow(radius*radius/(radius*radius+dx*dx+dy*dy),5.f);
+                for(int c=0;c<3;c++)patch[x][y][c]=falloff*(.93f-c*.28f);
+            }
+            drlight::Emitter lamp{};
+            CHECK(drlight::single_light(patch,23,18,lamp));
+            CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
+            CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            patch[0][0][2]=3;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            patch[0][0][2]=NAN;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            patch[1][1][0]=NAN;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            for(auto &row:patch)for(auto &v:row)for(auto &f:v)f=.5f;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            memset(patch,0,sizeof(patch));
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+        }
         drlight::Emitters e{};e.epoch=e.seq=1;e.count=1;e.lights[0].id=1;e.lights[0].radius=4;
         CHECK(drlight::valid(e));e.count=2;e.lights[1]=e.lights[0];CHECK(!drlight::valid(e));
         e.count=1;e.lights[0].radius=NAN;CHECK(!drlight::valid(e));e.count=17;CHECK(!drlight::valid(e));

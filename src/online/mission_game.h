@@ -3412,6 +3412,72 @@ static int next_terrain_room(const TerrainOut &out,const uint8_t *hero){
     for(int room=0;room<TerrainRooms;++room)if(out.queued[room])return room;
     return -1;
 }
+// Protocol 78 already validates and renders LiveEmitters. Send one
+// verified vehicle-area light on the cosmetic lane when budget permits.
+static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
+    struct State {
+        uint64_t next=0;
+        uint32_t epoch=0,seq=0;
+        unsigned clear=0;
+    };
+    static State states[4];
+    auto &s=states[seat];
+    if(epoch!=s.epoch){s={};s.epoch=epoch;}
+    const uint64_t now=GetTickCount64();
+    if(now<s.next||!epoch)return;
+    s.next=now+100;
+    // Keep sampling while suspended so eight clean seconds can restore the budget.
+    update_lighting_budget(peer,now);
+    if(!peer.light_governor.rate)return;
+    drlight::Emitters out{};
+    out.epoch=epoch;out.room=0;
+    const auto map=resident_grid(0);
+    if(watch[4]||!room_built(0))return;
+    if(mission_car_epoch==epoch&&mission_car&&mission_car<=Capacity){
+        auto car=thing(mission_car);
+        const float x=*(float*)(car+0x2c),y=*(float*)(car+0x30);
+#ifdef DRTC_ROAD_BENCH
+        if(seat==1&&animlog::enabled()){
+            if(auto log=animlog::open(save_dir))
+                fprintf(log,"LV,%llu,%u,%u,%u,%u,%u,%.1f,%.1f\n",(unsigned long long)now,
+                        epoch,mission_car,car[2],car[3],car[4],x,y);
+        }
+#endif
+        if(field(car,0)==mission_car&&car[2]==3&&car[3]==3&&!car[4]&&
+           x>=0&&y>=0&&x<map.w*16&&y<map.h*16&&
+           std::abs(x-*(float*)(watch+0x2c))<400&&std::abs(y-*(float*)(watch+0x30))<300){
+            int ix=-1,iy=-1;
+            float peak=.039f;
+            auto read=[&](int i,int j,float (&rgb)[3]){
+                const auto tile=map.at(i,j);
+                if(!tile)return false;
+                memcpy(rgb,tile+0x84,sizeof(rgb));return true;
+            };
+            for(int j=std::max(1,int(y/16)-7);j<std::min(map.h-1,int(y/16)+8);j++)
+            for(int i=std::max(1,int(x/16)-7);i<std::min(map.w-1,int(x/16)+8);i++){
+                float rgb[3];
+                if(read(i,j,rgb)&&rgb[0]>peak){peak=rgb[0];ix=i;iy=j;}
+            }
+            if(ix>=1){
+                float samples[3][3][3]{};
+                for(int i=0;i<3;i++)for(int j=0;j<3;j++)read(ix+i-1,iy+j-1,samples[i][j]);
+                auto &lamp=out.lights[0];
+                if(drlight::single_light(samples,ix,iy,lamp)&&lamp.rgb[0]>lamp.rgb[1]&&
+                   lamp.rgb[1]>lamp.rgb[2]&&std::hypot(x-lamp.x,y-lamp.y)<100.f){
+                    lamp.id=mission_car;out.count=1;
+                }
+            }
+        }
+    }
+    if(!out.count&&!s.clear)return;
+    out.seq=s.seq+1;
+    const auto before=peer.session.utx;
+    if(drlight::valid(out)&&send_unreliable(peer,Type::LiveEmitters,&out,
+       offsetof(drlight::Emitters,lights)+out.count*sizeof(drlight::Emitter))&&peer.session.utx!=before){
+        s.seq=out.seq;
+        s.clear=out.count?3:s.clear-1;
+    }
+}
 // Called on the motion cadence. At most two records per guest per call, only while that guest's gameplay lanes are
 // clear, so the stream fills idle bandwidth: a whole location is 1-30 KB.
 static void send_location_terrain(){
@@ -3463,6 +3529,7 @@ static void send_location_terrain(){
                     }
                 }
 #endif
+                if(!room)send_vehicle_light(p,seat,survivor[watched]);
                 const auto tint=read_room_tint(room);
                 const bool changed=drlight::valid(tint)&&drlight::tint_changed(tint,o.last_tint);
                 if(changed && send_terrain(p,Type::RoomTint,&tint,sizeof(tint))){
@@ -3878,7 +3945,7 @@ static void prepare_tile_lighting(const Frame& h,const TerrainRoom &room,bool re
     const auto& sources=retained?recovery_lighting.sources:live_emitters;
     const uint64_t receipt_now=GetTickCount64();
     bool grid=(retained||live_activity.grid(receipt_now))&&snap.head.epoch==h.epoch&&snap.head.room==h.room;
-    bool list=(retained||live_activity.emitters(receipt_now))&&sources.epoch==h.epoch&&sources.room==h.room;
+    bool list=(retained||(live_activity.emitters(receipt_now)&&receipt_now-live_activity.emitters_ms<400))&&sources.epoch==h.epoch&&sources.room==h.room;
     NativeTileTint native(tint,camera_x,camera_y);
     tile_lights.left=h.left+x0;tile_lights.top=h.top+y0;
     tile_lights.tint=&tint;tile_lights.camera_x=camera_x;tile_lights.camera_y=camera_y;
