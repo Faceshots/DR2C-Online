@@ -9,7 +9,7 @@ namespace drinvite {
 static constexpr char Alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 static constexpr size_t AlphabetLen = 32;
 static constexpr size_t MinSecretLen = 4;
-static constexpr size_t MaxSecretLen = 8;
+static constexpr size_t MaxSecretLen = 26;
 
 inline bool encode_base36(uint64_t v, char *out, size_t cap) {
     if (!out || cap < 2) return false;
@@ -41,7 +41,7 @@ inline bool format_code(uint64_t lobby_id, const char *secret, char *out, size_t
     return wrote > 0 && size_t(wrote) < cap;
 }
 
-inline bool parse_code(const char *text, uint64_t &lobby_out, char (&secret_out)[9]) {
+inline bool parse_code(const char *text, uint64_t &lobby_out, char (&secret_out)[MaxSecretLen+1]) {
     lobby_out = 0;
     secret_out[0] = 0;
     if (!text) return false;
@@ -82,6 +82,14 @@ inline bool parse_code(const char *text, uint64_t &lobby_out, char (&secret_out)
     return true;
 }
 
+inline bool code_live(uint64_t issued,uint64_t now){
+    return issued && now>=issued && now-issued<600000;
+}
+inline bool same_proof(const uint8_t *a,const uint8_t *b){
+    unsigned diff=0;
+    for(unsigned i=0;i<32;i++)diff|=a[i]^b[i];
+    return diff==0;
+}
 inline bool secrets_equal(const char *a, const char *b) {
     if (!a || !b) return false;
     size_t la = strnlen(a, MaxSecretLen + 1);

@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 82 | Invite privacy
+
+A 130-bit random code expires ten minutes after creation. The guest sends a challenge proof bound to the lobby, content, both identities and connection nonce. No secret is logged or put in member data. The individual Steam friend list replaces an overlay that did not identify the invitee. Access still depends on authenticated Steam membership. Fresh code joined and stale code was refused after refresh on separate muted two-copy trials. The first stale trial missed its file clipboard and was discarded. Repeat on real Steam and recheck explicit single-use grants and reconnect after final tightening.
+
 ## Protocol 81 | Player colours
 
 Native portrait cards and projected ballot icons resolve a single crew id before drawing the ring-colour pip. Unknown owners and AI are left blank. The three-seat muted roster-colors run reordered 1/2/3 to 2/1/3. All three replicas kept their owners and distinct loadouts at deployment. Comparison sheets cover the roster, an event, Equip, Loot, Status and Gear. The guest Equip grid has no native portrait row. Text-only menus cannot infer an owner from names. Passenger, recruit, missing-person, end summary, spectator, AI and controller coverage remains open. No four-player qualification.

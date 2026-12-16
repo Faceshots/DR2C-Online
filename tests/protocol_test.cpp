@@ -245,7 +245,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==81);
+        CHECK(Version==82);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -5763,7 +5763,7 @@ int main(int argc,char **argv){
         char code[48]{};
         const uint64_t sample_lobby=109775241000000001ULL;
         CHECK(drinvite::format_code(sample_lobby,"ABCDEF",code,sizeof(code)));
-        uint64_t parsed_lobby=0;char parsed_secret[9]{};
+        uint64_t parsed_lobby=0;char parsed_secret[drinvite::MaxSecretLen+1]{};
         CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
         CHECK(parsed_lobby==sample_lobby&&!strcmp(parsed_secret,"ABCDEF"));
         // Lowercase and surrounding whitespace are accepted and normalized to uppercase.
@@ -5781,7 +5781,7 @@ int main(int argc,char **argv){
         CHECK(!drinvite::parse_code("DRT-0-ABCDEF",parsed_lobby,parsed_secret));       // zero lobby ID
         CHECK(!drinvite::parse_code("XYZ-1234-ABCDEF",parsed_lobby,parsed_secret));    // wrong prefix
         CHECK(!drinvite::parse_code("DRT-1234-ABC",parsed_lobby,parsed_secret));       // secret too short (<4)
-        CHECK(!drinvite::parse_code("DRT-1234-ABCDEFGHI",parsed_lobby,parsed_secret)); // secret too long (>8)
+        CHECK(!drinvite::parse_code("DRT-1234-ABCDEFGHIJKLMNOPQRSTUVWXYZ9",parsed_lobby,parsed_secret)); // too long
         CHECK(!drinvite::parse_code("DRT--ABCDEF",parsed_lobby,parsed_secret));        // empty lobby
         CHECK(!drinvite::parse_code("DRT-1234-AB-CDEF",parsed_lobby,parsed_secret));   // extra dash
         CHECK(!drinvite::parse_code("DRT-1234-ABC!EF",parsed_lobby,parsed_secret));    // punctuation
@@ -5791,6 +5791,14 @@ int main(int argc,char **argv){
         CHECK(!drinvite::format_code(0,"ABCDEF",code,sizeof(code)));
         CHECK(!drinvite::format_code(sample_lobby,"ABC",code,sizeof(code)));
         CHECK(!drinvite::format_code(sample_lobby,"abcdef",code,sizeof(code)));
+        CHECK(drinvite::format_code(UINT64_MAX,"ABCDEFGHIJKLMNOPQRSTUVWXYZ",code,sizeof(code)));
+        CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
+        CHECK(!strcmp(parsed_secret,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+        CHECK(!drinvite::code_live(0,1)&&drinvite::code_live(1,600000)&&!drinvite::code_live(1,600001));
+        CHECK(body_size_ok(Type::CodeHello,32)&&!body_size_ok(Type::CodeHello,31)&&!body_size_ok(Type::CodeHello,33));
+        uint8_t proof[32]{},other[32]{};
+        CHECK(drinvite::same_proof(proof,other));
+        for(auto &b:other){b=1;CHECK(!drinvite::same_proof(proof,other));b=0;}
         // Constant-time secret equality.
         CHECK(drinvite::secrets_equal("ABCDEF","ABCDEF"));
         CHECK(!drinvite::secrets_equal("ABCDEF","ABCDEG"));
