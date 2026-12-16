@@ -174,11 +174,19 @@ static void apply(int seat,const MenuCommand &cmd){
     if(cmd.epoch!=epoch||!(view.deployed&(1<<seat)))return;
     if(cmd.action!=SwapGear){
         if(cmd.action==OpenMenu)view.opened|=1u<<seat;else view.opened&=~(1u<<seat);
+        if(cmd.action==CloseMenu)shared_drag::forget(seat);
         view.notice[seat]=None;
         if(seat){peers[seat-1].playback={};peers[seat-1].seen_delay_ms=0;peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
         return;
     }
     auto &status=view.notice[seat];int dest=cmd.target;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SHARED_DRAG")){
+        char row[120];snprintf(row,sizeof(row),"test: swap P%d revision=%u current=%u from=%u to=%d",
+            seat+1,unsigned(cmd.revision),unsigned(view.revision),unsigned(cmd.from),dest*3+cmd.to);
+        log_line(row);
+    }
+#endif
     if(dest==seat&&cmd.from==cmd.to)return;
     auto hero=survivor[seat];
     auto other=dest<4?survivor[dest]:nullptr;
@@ -196,6 +204,9 @@ static void apply(int seat,const MenuCommand &cmd){
     auto source=FN(0x45c500,uint8_t*,uint8_t*)(hero);
     auto target=FN(0x45c500,uint8_t*,uint8_t*)(other);
     if(FN(0x429c90,int,void*,int)(source,cmd.from)||FN(0x429c90,int,void*,int)(target,cmd.to)){
+        status=Locked;return;
+    }
+    if(!shared_drag::allow_swap(seat,seat*3+cmd.from,dest*3+cmd.to,cmd.revision)){
         status=Locked;return;
     }
     // Use UVULA's swap callback for the entire slot, ammo and wielded state.

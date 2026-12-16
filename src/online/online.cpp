@@ -346,6 +346,11 @@ static Peer *admission_slot(uint64_t id){
     for(int i=0;i<3;i++)if(!peers[i].connection&&seats[i+1].id==id)return &peers[i];
     return nullptr;
 }
+namespace shared_drag {
+static bool receive(Peer &,const drnet::Packet &);
+static bool allow_swap(int,int,int,uint32_t);
+static void forget(int);
+}
 static void reserve_disconnect(int seat);
 static bool restore_guest(Peer &peer);
 static bool recovery_snapshot(Peer &);
@@ -803,7 +808,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
-            else if((hold_since||peer.input_barrier)&&hosting&&(packet.type==Type::MenuCommand||
+            else if((hold_since||peer.input_barrier)&&hosting&&(packet.type==Type::MenuCommand||packet.type==Type::DragInput||
                      packet.type==Type::VotePick||packet.type==Type::RoadPause||packet.type==Type::ReturnLobby)){
                 // The old connection can have reliable gameplay commands in flight.
             }else if(packet.type==Type::Pick){
@@ -831,6 +836,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
             else if(packet.type==Type::StartCountdown)start_countdown::receive(packet.body[0]);
             else if(packet.type==Type::VoteIcon)valid=vote_receive(peer,packet);
+            else if(packet.type==Type::DragInput||packet.type==Type::DragView)valid=shared_drag::receive(peer,packet);
             else if(packet.type>=Type::NpcOpen&&packet.type<=Type::NpcAction)valid=npcdlg::receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
@@ -1241,7 +1247,9 @@ static void bench_start_choice(int step){
 
 #include "progression.h"
 #include "mission_panel.h"
+#include "shared_drag_game.h"
 static void reserve_disconnect(int seat){
+    shared_drag::forget(seat);
     hold_peer(seat);
     mission::panel::view.opened&=~(1u<<seat);
     mission::panel::sent[seat]={};
@@ -1552,6 +1560,7 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
         if(!resume_countdown.active()&&type==0x300&&!event[13]&&scan==41)skip_wait=true;
         if(type>=0x300&&type<=0x6ff)return 1;
     }
+    if(((type==0x300&&scan==41)||(type==0x401&&event[16]==3)||(type==0x651&&event[12]==6))&&shared_drag::back())return 1;
     if(type>=0x200&&type<=0x403)
         dr_mouse_event(event,mission::replica_control(),mission::local_weapon_control());
     if(type==0x400||type==0x401||type==0x402){

@@ -47,6 +47,10 @@ static void tick(){
         return;
     }
     if(!route.equipment(state(),parent) || !qa_title_button("Equip"))return;
+    if(auto test=getenv("DRTC_TEST_SHARED_DRAG");test&&!strcmp(test,"trunk")&&getenv("DRTC_FAKE_STEAM")){
+        static uint64_t entered=GetTickCount64();
+        if(GetTickCount64()-entered<7400)return;
+    }
     // A fresh, muted, disposable lobby only. Exercise the actual trunk
     // button callbacks, including an empty destination and the last cell.
     if(auto mode=getenv("DRTC_TEST_TRUNK_LAYOUT");mode&&getenv("DRTC_FAKE_STEAM")&&

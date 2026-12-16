@@ -754,6 +754,7 @@ static void guest_rain(int bush_y){
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
 #include "title_run.h"
+#include "shared_drag_draw.h"
 static void __cdecl title_scenery(){
     // A safe trader opens a native event panel over the guest's mission.
     // The title road is still resident, but is not this panel's backdrop.
@@ -887,6 +888,7 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
+    if(state()==int(State))shared_drag::draw();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);
@@ -1011,7 +1013,9 @@ static void layout(const char *title){
 #include "../../tests/road_autopick.h"
 #endif
 static void update_online_ui(){
+    shared_drag::tick();
 #if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
+    shared_drag::test();
     road_bench::tick();
 #endif
     text_size::load();
@@ -1032,6 +1036,7 @@ static void update_online_ui(){
     if(!hooked){
         hooked=true;
         using namespace native_spectator;
+        install<0x4d14ec>();install<0x4d14fc>();
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");

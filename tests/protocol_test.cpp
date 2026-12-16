@@ -245,7 +245,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==78);
+        CHECK(Version==79);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -5915,6 +5915,65 @@ int main(int argc,char **argv){
         CHECK(send_bad(host,Type::NpcText,&t,sizeof(t),2));
         CHECK(send_bad(host,Type::NpcIcon,&ic,sizeof(ic),2));
         CHECK(send_bad(host,Type::NpcClose,&cl,sizeof(cl),2));
+        {
+            using namespace drdrag;
+            Grip g{1,1025,4095,0,35};
+            drdrag::Input pick{1,2,Gear,1,Take,g};
+            drdrag::View snapshot{1,2,1,Gear,Granted};
+            snapshot.held[1]=g;
+            CHECK(valid(pick)&&valid(snapshot));
+            CHECK(send_ok(host,Type::DragInput,&pick,sizeof(pick),2));
+            CHECK(send_bad(guest,Type::DragInput,&pick,sizeof(pick),5));
+            CHECK(send_ok(guest,Type::DragView,&snapshot,sizeof(snapshot),5));
+            CHECK(send_bad(host,Type::DragView,&snapshot,sizeof(snapshot),3));
+            for(int i=0;i<12;i++){
+                auto v=pick;
+                switch(i){
+                case 0:v.epoch=0;break;case 1:v.revision=0;break;case 2:v.menu=Trunk;break;
+                case 3:v.seat=4;break;case 4:v.op=6;break;case 5:v.grip.token=0;break;
+                case 6:v.grip.x=4096;break;case 7:v.grip.y=4096;break;case 8:v.grip.key=36;break;
+                case 9:v.grip.item=1026;break;case 10:v.grip.item=0;break;case 11:v.op=Watch;break;
+                }
+                CHECK(!valid(v));
+            }
+            for(int i=0;i<10;i++){
+                auto v=snapshot;
+                switch(i){
+                case 0:v.epoch=0;break;case 1:v.revision=0;break;case 2:v.menu=0;break;
+                case 3:v.reply=4;break;case 4:v.ack=0;break;case 5:v.held[0]=g;break;
+                case 6:v.trunk[1]={12,1};break;case 7:v.held[1].item=1026;break;
+                case 8:v.held[1].key=36;break;case 9:v.held[1].y=4096;break;
+                }
+                CHECK(!valid(v));
+            }
+            drdrag::View grid{1,1,0,Trunk,Update};
+            grid.held[0]={9,94,1,2,13};grid.trunk[13]={94,2};CHECK(valid(grid));
+            grid.trunk[13].item=95;CHECK(!valid(grid));grid.trunk[13].item=94;
+            grid.held[0].key=14;CHECK(!valid(grid));grid.held[0]={};
+            grid.trunk[13].count=0;CHECK(!valid(grid));
+            for(int i=0;i<4;i++){
+                Holds h{};
+                CHECK(h.apply(i,Take,g,Gear,100));
+                CHECK(!h.apply(i^1,Take,g,Gear,100));
+                CHECK(h.busy(35,i^1)&&!h.busy(35,i));
+                CHECK(!h.apply(i,Move,g,Gear,149)&&h.apply(i,Move,g,Gear,150));
+                h.expire(10149,15);CHECK(h.busy(35));
+                h.expire(10150,15);CHECK(!h.busy(35));
+                CHECK(h.apply(i,Take,g,Gear,10151));
+                h.expire(10152,15^(1<<i));CHECK(!h.busy(35));
+                CHECK(h.apply(i,Take,g,Gear,10153));
+                auto stale=g;stale.token++;CHECK(!h.apply(i,Release,stale,Gear,10154));
+                CHECK(h.apply(i,Release,g,Gear,10155)&&!h.busy(35));
+            }
+            uint32_t seed=0x7921;
+            for(int i=0;i<4096;i++){
+                auto v=snapshot;seed=1664525u*seed+1013904223u;
+                ((uint8_t*)&v)[seed%sizeof(v)]^=uint8_t(1u<<(i%8));
+                if(valid(v))for(auto &slot:v.held)if(slot.token)CHECK(slot.key<36&&slot.item<=1025);
+                auto q=pick;((uint8_t*)&q)[seed%sizeof(q)]^=uint8_t(1u<<(i%8));
+                if(valid(q))CHECK(q.seat<4&&q.grip.key<36&&q.grip.item<=1025);
+            }
+        }
         // drnpc::Table per-NPC routing, latecomer state retention, Esc leave, and OK finish.
         drnpc::Table tbl{};
         int sA=tbl.allocate(1,10,100),sB=tbl.allocate(1,20,200);

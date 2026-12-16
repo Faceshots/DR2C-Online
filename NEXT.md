@@ -1,5 +1,21 @@
 # Where we left off
 
+## Protocol 79 | Shared equipment selection
+
+Start from the P78 trunk checkpoint work. On Equip the host is still the only writer. Guests on the stop screen get a read-only 14-cell view. They can see the moving item and the original slot remains occupied until the native drop. There is no guest trunk operation and Trash is outside the projection. In mission Gear either player can pick up an accessible item, but a swap must involve their own survivor. A selection is predicted locally. The host accepts one holder per slot and checks both ends at commit. A losing claim clears the native selection and plays the rejection cue. Ten seconds of silence expires a remote hold.
+
+Two muted copies in p79-race-sync-a and p79-race-sync-lag-a selected separate items and dropped onto P1's same empty slot on the same local clock millisecond. Both sent revision 1. The host saw P1 at 1 and P2 at 3. P2 kept its item and saw the refusal. Both reported the same slots and quantities in the first changed view. Test profiles were zero delay or 150 ms each way with 30 ms jitter and no loss. The earlier staggered race was not simultaneous. The guest trunk view and refusal images are private QA sheets. Production and bench builds passed 60,258 checks plus 100,000 malformed and 20,000 structured packets.
+
+Still required before qualification: verify physical mouse and controller cursor paths, differing resolutions, each forced release condition, a guest winning, the four-player scenarios on the final protocol and real audio. Do not claim two writers in the trunk or real Steam coverage.
+
+## Protocol 78 baseline | Who can move equipment?
+
+On the road P1 alone operates native Equip. P2 still sees the location while P1 picks equipment. P2 cannot send a trunk move. Two players cannot race for one trunk item or destination on this build. There is no losing request or refusal to measure. The host saves a position hint, never a second copy of the inventory.
+
+In the two-seat muted baseline p78-base-a the four occupied cells were 1 (94 x1), 2 (95 x2), 3 (43 x1) and 4 (103 x2). P1 moved the first two to 14 and 9 through the real buttons. Both totals and the untouched cells matched. See the private QA folder Shared-drag/A-trunk-proof.json. No four-seat or simultaneous trunk credit.
+
+Mission Gear is different. Either player can ask to exchange a slot involving their survivor. The host processes requests in order, resamples gear, checks deployment, room, distance (32 units), revision, slots and locks, then invokes the native swap. NPC destinations also carry an explicit character ID. Human destinations use the seat and revision. After a successful swap, the second request against the old revision gets Changed. The host publishes changed views on a 100 ms schedule. This baseline does not show other players' drags. A status field alone does not prove the loser saw feedback.
+
 ## Protocol 78 | Shared Equip trunk
 
 The host adds a versioned comment to the existing shared checkpoint after the P1 seat record. On Continue, op 53 runs after the native loader. Restore the 14 usable trunk cells only if the loaded item and quantity records are exactly the same multiset as the hint. Preserve empty positions and whole stacks. Never touch cell 15 (Trash), character loadouts, solo saves or the network format. This follows the game's checkpoint schedule. It does not force an extra save when the player closes Equip.
