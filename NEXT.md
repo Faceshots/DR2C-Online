@@ -1,5 +1,13 @@
 # Where we left off
 
+## P84 | Guest lighting over walls and cars
+
+A guest terrain flush after layer 3 called the final batch renderer. That consumed film grain for the frame before objects and the top wall layer. Dark wrecks were about ten grayscale levels lower on three spectators at Yall-Mart. Use the intermediate batch mode for terrain. Apply native film grain once after the world with a temporary seed from the guest tick. Restore the original seed. This respects the game's effect setting and does not advance gameplay randomness.
+
+Four local seats in a fresh Yall-Mart parking area agreed on all 21 road labels and four rows. The parked vertical offset was 0.22 game pixels across the host and each guest. The dry-rain-dry sequence was visible to all four. Mean brightness on three wreck rectangles differed by at most 0.89 levels over nine samples. Dark pixel variation was 2.33 host vs 2.38 guests. Recheck the original garage, other zooms and personal effect settings separately. The bench build passed 60,714 checks plus the packet suites.
+
+The earlier high-lag trial at 450 ms RTT had 33 direct calls, ten HP reductions and no duplicate losses flagged. P3 still needs controlled target verification. Median effect delay was 279 ms with nominal one-way transit of 225 ms. All 8 states and 32 rows matched. Keep stable publication on hold. Physical controllers, genuine Cloud switching, historical startup failures and full four-seat qualification remain open.
+
 ## P84 | Four-player inventory and road redraws
 
 The owner reopened isolated four-player qualification. Keep stable publication on hold. The earlier startup failures are unexplained. Preserve copies on the first diagnostic. The historical four-seat hold below is superseded for these local runs. The earlier stack is now in 14 draft PRs through #148. No stable distribution.

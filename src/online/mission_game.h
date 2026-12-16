@@ -5767,7 +5767,9 @@ static void render(){
             }
         }
         if(layer!=3)continue;
-        FN(0x47c7d0,void,void)();
+        // Flush terrain without consuming the once-per-frame film grain and fade.
+        // The final batch draws them over props, actors and the upper wall layer too.
+        FN(0x47c550,void,int)(0);
         struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float z;RenderPose remote;bool live;};
         static DrawItem items[Capacity+1];unsigned item_count=0;
         // Animation clocks read the committed scene: note when each scene first reaches the renderer.
@@ -6251,6 +6253,17 @@ static void render(){
     const bool car_hint=(blood||ready_preview)&&hint_car&&!hints.spectator&&!vote_showing()&&!panel::opened&&
         draw_mission_car_hint(hints.interaction,hint_car,1,*hero,center,car_hint_position,ox,oy,scale);
     if((blood||ready_preview)&&!in_vehicle(*hero))draw_room_exit(hints,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
+    // Guest simulation skips main_update_with_buttons, which normally rotates
+    // the film grain seed. Use a local generator without advancing gameplay RNG.
+    // The native effect honours the player's setting and runs once per tick.
+    if(!hosting&&!cover){
+        auto &seed=*(uint32_t*)0x86dae4;
+        const uint32_t saved=seed;
+        drblood::Mrand local{guest_tick()};
+        seed=local.next();
+        FN(0x47c0d0,void,void)();
+        seed=saved;
+    }
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
         FN(0x47c7d0,void,void)();
