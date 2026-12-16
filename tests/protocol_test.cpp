@@ -198,6 +198,30 @@ int main(int argc,char **argv){
         CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
         q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
         q.interaction.acknowledge(1,2,11,270);CHECK(!q.interaction.amount(1,2,350));
+        VehicleView view{};
+        float vx=192,vy=257.5f;
+        auto step=[&](uint64_t us,VehicleView::Mode mode,float y){
+            vy=y;view.update(1,2,3,4,us,mode,vx,vy);return vy;
+        };
+        CHECK(step(1000,VehicleView::Walking,257.5f)==257.5f);
+        CHECK(step(17000,VehicleView::Riding,286.75f)>257.5f&&vy<260.5f);
+        CHECK(step(33000,VehicleView::Shared,224.f)>257.f&&vy<258.f);
+        CHECK(!view.aim_y);
+        for(int i=1;i<=16;++i)step(33000+i*16000,VehicleView::Shared,224.f);
+        CHECK(vy==224.f&&!view.changed);
+        CHECK(step(303000,VehicleView::Shared,236.f)==236.f);
+        CHECK(step(319000,VehicleView::Walking,274.f)>236.f&&vy<239.f);
+        CHECK(std::abs(274.f+view.aim_y-vy)<.001f);
+        CHECK(step(336000,VehicleView::Shared,236.f)==236.f&&!view.aim_y);
+        CHECK(step(351000,VehicleView::Walking,400.f)==400.f);
+        CHECK(step(651000,VehicleView::Shared,350.f)==350.f);
+        CHECK(step(640000,VehicleView::Walking,310.f)==310.f);
+        for(unsigned i=0;i<4;++i){
+            step(700000+i*20000,VehicleView::Walking,260.f);
+            vy=224.f;view.update(1+(i==0),2+(i==1),3+(i==2),4+(i==3),
+                710000+i*20000,VehicleView::Shared,vx,vy);
+            CHECK(vy==224.f&&!view.changed&&!view.aim_y);
+        }
         CameraOffset c{};c.update(1,2,3,4,50,0,0);c.update(1,2,3,4,66,8,-8);
         CHECK(c.x>0&&c.x<=1.25f&&c.y<0);c.update(1,3,3,4,82,2,2);CHECK(!c.x&&!c.y);
     }

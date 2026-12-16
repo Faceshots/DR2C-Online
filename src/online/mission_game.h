@@ -123,6 +123,7 @@ struct PredictedAttack {
 static PredictedAttack predicted_attack;
 static ActionFeedback feedback;
 static CameraOffset camera_offset;
+static VehicleView vehicle_view;
 static uint32_t pending_interaction_epoch;
 static uint8_t pending_interaction_room;
 // Native _main_update_camera samples a per-axis offset within the strength
@@ -4209,7 +4210,9 @@ static bool draw_mission_car_hint(const Interaction &hint,const Actor *actors,un
         snprintf(count,sizeof(count),"%u / %u",occupancy.boarded,occupancy.total);
         constexpr const char *words="INSIDE CAR";
         snprintf(line,sizeof(line),"%s %s",count,words);
-        const float cx=ox+x*scale,cy=oy+(y-30.f)*scale;
+        // Native riders see the count 20 game pixels higher than the guest
+        // ground prompt. Leave the approach and boarding labels in place.
+        const float cx=ox+x*scale,cy=oy+(y-(riding?50.f:30.f))*scale;
         set_position(cx,cy,scale);
         auto width=[](const char *s){return FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,s);};
         const float total=width(line),left=width(count),right=width(words);
@@ -4672,6 +4675,7 @@ static uint16_t pointer_angle(){
     if(!(dr_mouse_settings()&1)||!dr_pointer(&x,&y))return 0;
     float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),scale=replica_scale(w,h);
     float dx=(x-w*.5f)/scale+pan_x+camera_offset.x,dy=(y-h*.5f)/scale+pan_y+camera_offset.y;
+    dx+=vehicle_view.aim_x;dy+=vehicle_view.aim_y;
     if(dx*dx+dy*dy<4.f)return 0;
     int tenths=int(std::lround(FN(0x41d4e0,float,float,float)(dx,dy)*10));
     return uint16_t(1+(tenths+3600)%3600);
@@ -5608,13 +5612,22 @@ static void render(){
         camera_offset.update(s.header.epoch,s.header.room,raw_camera.id,raw_camera.generation,now_ms,
             p.blend_x(before)-p.blend_x(now_us),p.blend_y(before)-p.blend_y(now_us));
     }else camera_offset={};
-    DrawPosition view{center.x+pan_x+camera_offset.x+guest_camera_rumble.x,
-                      center.y+pan_y+camera_offset.y+guest_camera_rumble.y};
+    DrawPosition view{center.x+pan_x+camera_offset.x,center.y+pan_y+camera_offset.y};
     const auto arrival=s.header.arrival_camera;
-    if(use_vehicle_camera(arrival,preview,in_vehicle(camera))){
+    const bool riding=in_vehicle(camera),shared=use_vehicle_camera(arrival,preview,riding);
+    if(shared){
         view={arrival.x*.25f,arrival.y*.25f};
         if(interp_active)remote_interpolation.sample_arrival_camera(now_ms,view.x,view.y);
     }
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&!preview&&!waiting&&(riding||vehicle_view.mode!=VehicleView::Walking||vehicle_view.changed))
+        animlog::event(animlog::open(save_dir),now_us,"vehicle-target",int(std::lround(view.x*100)),
+            int(std::lround(view.y*100)),shared?2:riding?1:0);
+#endif
+    if(preview||waiting)vehicle_view={};
+    else vehicle_view.update(s.header.epoch,s.header.room,raw_camera.id,raw_camera.generation,now_us,
+        shared?VehicleView::Shared:riding?VehicleView::Riding:VehicleView::Walking,view.x,view.y);
+    if(!shared){view.x+=guest_camera_rumble.x;view.y+=guest_camera_rumble.y;}
     const float ox=w*.5f-view.x*scale,oy=h*.5f-view.y*scale;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
     const float light_cx=(w*.5f-ox)/scale,light_cy=(h*.5f-oy)/scale;
@@ -6423,6 +6436,7 @@ static void clear_view(bool recovering){
 #endif
     const auto last_action=feedback.serial;
     feedback={};feedback.serial=last_action;camera_offset={};pending_interaction_epoch=0;
+    if(!recovering)vehicle_view={};
     predicted_attack={};guest_camera_rumble={};predicted_swings_started=predicted_swings_confirmed=predicted_swings_cancelled=0;
     input_at=0;sent_at_us=0;last_motion_us=last_step_us=0;edge_credit=5;edge_refill=GetTickCount64();
     car_menu={};pan_x=pan_y=0;pan_room=-1;dr_clear_mouse_buttons();

@@ -1,5 +1,13 @@
 # Where we left off
 
+## P84 | Vehicle view and seat count
+
+The guest now bridges nearby switches between a survivor, a rider and the shared native camera. Keep mouse aim aligned while disembarking. Do not smooth the first frame, different rooms or actors, a long gap or an unrelated teleport. No transport, simulation or protocol change. Three local seats measured a 62.75 pixel target switch as 2.54 and 2.98 pixels on the transition frame. The seated count was 20 game pixels low. The corrected text measured at display row 314 on all three views. P1 then died outside, both survivors departed and all screens reached the summary. Continuing from that summary remains open.
+
+Across 27 isolated pilot attempts on several P84 revisions, all 81 final guest road hashes, gas and portrait masks agreed. Three prior runs blocked a living P1 from being left behind and departed 1063 to 1156 ms after reboarding. A four-seat OH NO run kept the ballot, waited through the host's five second countdown and matched 42 actors on P2. The LEAVING recovery retained identities and resumed control after the ballot closed. Generic recovery timing does not cover the hidden world while a ballot is open.
+
+Keep stable on hold. Capture startup failures if they recur. Check early press rejection reasons, fuel pickup and death handoff. Verify the exact garage wall, zoom, character panels, physical controllers, Cloud account ownership and real upgrades separately.
+
 ## P84 | Correct the trader test positions
 
 The four-seat trader pilot placed its two players using the wrong coordinates, so the real proximity check declined both conversations. Only the road-bench helper changed. Select a trader in the same room, place the bench hero at the checked world coordinates, then verify the existing production admission conditions. Two different sessions stayed open while 90 native ticks elapsed. P2 picked and left without closing P1's session or starting a shared vote. No change to player dialogue, production scripts or the protocol.

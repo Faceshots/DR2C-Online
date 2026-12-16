@@ -112,6 +112,38 @@ struct ActionFeedback {
         }
     } interaction;
 };
+// A rider can attach one snapshot before shared native framing arrives.
+// Bridge only those short changes of camera owner, never ordinary movement,
+// initial placement, a new survivor or room, or a distant teleport.
+struct VehicleView {
+    enum Mode : uint8_t { Walking, Riding, Shared };
+    Mode mode=Walking;
+    uint64_t last=0,changed=0;
+    uint32_t epoch=0,generation=0;
+    uint16_t id=0;
+    uint8_t room=255;
+    float x=0,y=0,aim_x=0,aim_y=0;
+    void update(uint32_t ep,uint8_t rm,uint16_t actor,uint32_t gen,uint64_t us,
+                Mode next,float &vx,float &vy){
+        const bool same=last&&us>=last&&us-last<=200000&&epoch==ep&&room==rm&&id==actor&&generation==gen;
+        if(!same)changed=0;
+        else if(mode!=next)changed=us;
+        aim_x=aim_y=0;
+        if(changed){
+            const float dx=vx-x,dy=vy-y;
+            const float distance=std::sqrt(dx*dx+dy*dy);
+            const float step=.00016f*float(std::min<uint64_t>(us-last,33333));
+            if(distance>step&&distance<=96.f&&us-changed<650000){
+                const float fraction=step/distance;
+                const float nx=x+dx*fraction,ny=y+dy*fraction;
+                if(next==Walking){aim_x=nx-vx;aim_y=ny-vy;}
+                vx=nx;vy=ny;
+            }else changed=0;
+        }
+        last=us;epoch=ep;room=rm;id=actor;generation=gen;
+        mode=next;x=vx;y=vy;
+    }
+};
 // Isolate camera damping from aim and collision. Only the correction
 // component is filtered. Direct local input and the hit effect stay immediate.
 struct CameraOffset {
