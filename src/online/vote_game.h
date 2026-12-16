@@ -673,14 +673,15 @@ static void test_vote_clicks(){
 #ifdef DRTC_ROAD_BENCH
     // A normal location requires the host to click the one-choice summary
     // before any road HUD can be observed. Do not auto-answer other dialogs.
-    summary=hosting&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SUMMARY_OK")&&
-        modal()&&ballot.count==1&&!strcmp((const char*)data(),"MISSION SUMMARY");
+    const char *summary_mode=getenv("DRTC_TEST_SUMMARY_OK");
+    summary=hosting&&getenv("DRTC_FAKE_STEAM")&&modal()&&
+        road_bench::summary_driver(summary_mode,ballot.count,(const char*)data());
     if(hosting&&modal()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")){
         const int pick=road_bench::exit_pick(road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),
                                               (const char*)data());
         spec=pick<0?nullptr:(pick?"2900:1":"2900:0");
     }
-    if(summary)spec="1250:0";
+    if(summary)spec=!strcmp(summary_mode,"observe")?"3000:0":"1250:0";
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
        !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
 #endif

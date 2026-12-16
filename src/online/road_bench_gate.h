@@ -26,6 +26,12 @@ struct Admission {
     }
 };
 
+// The button driver owns an opted-in summary. Never let the road driver
+// submit the same one-choice ballot while its text is still appearing.
+inline bool summary_driver(const char *setting,int choices,const char *title){
+    return setting && choices==1 && title && !std::strcmp(title,"MISSION SUMMARY");
+}
+
 enum class SplitExit { Off, Indoor, Sewer, Garage };
 inline SplitExit split_exit(const char *value){
     if(enabled(value))return SplitExit::Indoor;

@@ -1,5 +1,13 @@
 # Where we left off
 
+## P84 | Mission summary and split exits
+
+The campaign bench could submit the one-choice summary before the button test ran. With fake Steam and DRTC_TEST_SUMMARY_OK the dedicated driver now owns that ballot. Set the value to observe for a 3,000 ms wait after the choice becomes drawable. Production timing and protocol are unchanged. For the garage walk-out, replace the direct guest vote with DRTC_TEST_VOTE_CLICKS=1250:1 on the guest. Both exit and Just GO are index 1 here. The sewer ladder uses index 0 for the first question.
+
+Two-seat controls used 25 ms each way and kept the living guest in room 1 healthy for the approach. The ladder and two garage walk-outs showed the correct missing name. The next stops retained P1 equipment and P2 spectated. All 48 sampled road labels matched across three runs. The garage button control recorded the guest picks in host tallies after 47 and 62 ms. The two Rest Stop arrivals logged one boarding each. House on the Road began on foot. No four-seat or release credit. See the private P84 exit report.
+
+Next test Stay, regroup and depart together, then a split vote and the garage spare car. The earlier pre-ladder health loss remains a separate investigation.
+
 ## Local P84 qualification | stable publication on hold
 
 This stack follows the P78 trunk work. It is local only. See the local Shared-drag comparison sheets and review drafts. A guest sees P1's pre-mission Equip selection but cannot edit the trunk. In mission Gear each participant may request a hold. The host resolves conflicting grabs and checks the revision again at drop. The last observed P83 simultaneous drop with 150 ms one-way lag, 30 ms jitter and two distinct items had one refusal, two matching final views and conserved stacks. The P84 three-seat run also shows the native fallback on all three screens.

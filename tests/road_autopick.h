@@ -11,6 +11,9 @@ static void tick(){
     if(route.finished&&campaign&&
        !mission::active&&road_state(state()))route={};
     const bool shared_host=hosting && lobby_id && party_active && in_shared_run;
+    if(shared_host&&campaign&&eventvote::modal()&&eventvote::ballot.id&&
+       summary_driver(getenv("DRTC_TEST_SUMMARY_OK"),eventvote::ballot.count,
+                      (const char*)eventvote::data()))return;
     if(shared_host&&campaign&&
        !hold_since&&!run_ending&&eventvote::modal()&&eventvote::ballot.id&&
        !eventvote::resolving&&eventvote::pending_choice<0&&eventvote::ballot.count==1&&

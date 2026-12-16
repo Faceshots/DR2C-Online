@@ -67,6 +67,12 @@ int main(int argc,char **argv){
         }
     }
     {
+        CHECK(road_bench::summary_driver("1",1,"MISSION SUMMARY"));
+        CHECK(road_bench::summary_driver("observe",1,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver(nullptr,1,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver("1",1,nullptr));
+        CHECK(!road_bench::summary_driver("1",2,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver("1",1,"The Way Out"));
         using Gate=road_bench::Admission;
         Gate cold{1000};
         CHECK(cold.poll(36031,false,4,3,true)==Gate::Waiting);
