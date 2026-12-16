@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Correct the trader test positions
+
+The four-seat trader pilot placed its two players using the wrong coordinates, so the real proximity check declined both conversations. Only the road-bench helper changed. Select a trader in the same room, place the bench hero at the checked world coordinates, then verify the existing production admission conditions. Two different sessions stayed open while 90 native ticks elapsed. P2 picked and left without closing P1's session or starting a shared vote. No change to player dialogue, production scripts or the protocol.
+
+The four-seat trip also reached three mission epochs. All six stop states and 24 equipment rows agreed and all guests drew rain. The separate recovery pilot restored control and the same identity on all three guests. There were two unresolved attack presses including one just before death. No duplicate application. Record those separately from reconnect timing and keep the release on hold.
+
 ## P84 | Sustained guest acceleration under jitter
 
 The trader-camp car pilot put only P1 and P2 in the vehicle. All four copies correctly named both absent survivors and the guest Stay votes blocked departure. The corrected pilot starts everyone aboard at a Rest Stop. P1 gets out while P2 holds the driver action, then P1 returns. P3 and P4 remain passengers.

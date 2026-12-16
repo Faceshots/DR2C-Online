@@ -637,8 +637,8 @@ static bool bench_cmd(const char *cmd) {
         const uint32_t p1_rev = (p1s < MaxSessions && table.slots[p1s].active) ? table.slots[p1s].rev : 0;
         const uint32_t p2_rev = (p2s < MaxSessions && table.slots[p2s].active) ? table.slots[p2s].rev : 0;
         const char *p1_title = (p1s < MaxSessions && table.slots[p1s].active) ? host_slots[p1s].open.title : "";
-        const float p2x = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x10) : 0.f;
-        const float p2y = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x14) : 0.f;
+        const float p2x = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x2c) : 0.f;
+        const float p2y = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x30) : 0.f;
         char buf[280];
         snprintf(buf, sizeof(buf),
                  "test: npc-state safe=%d start_mode=%d zombies=%d host_view=%d vote=%d state=0x%x sim_tick=%u frame=%u p2=(%.0f,%.0f) p1_rev=%u p2_rev=%u p1_title=\"%s\"",
@@ -661,7 +661,7 @@ static bool bench_cmd(const char *cmd) {
         int seen = 0;
         for (int id = 1; id <= mission::Capacity; id++) {
             uint8_t *t = mission::thing(id);
-            if (field(t, 0) != id || t[2] != 1 || mission::seat_of(t) >= 0) continue;
+            if (field(t, 0) != id || t[2] != 1 || t[4]!=hero[4] || mission::seat_of(t) >= 0) continue;
             const uint32_t gen = mission::life[id] ? mission::life[id] : 1;
             if (!*(void**)(t + 0x94) && !has_session(mission::epoch, uint16_t(id), gen)) continue;
             if (seen++ == pick_idx) { found = t; break; }
@@ -670,10 +670,15 @@ static bool bench_cmd(const char *cmd) {
             npc_log("test: npc-talk no eligible npc found seat=%d index=%d",seat,pick_idx);
             return true;
         }
-        // Place hero right next to the NPC so both visual screenshots and native proximity match.
-        hero[4] = found[4];
-        *(float*)(hero + 0x10) = *(float*)(found + 0x10) - 18.f;
-        *(float*)(hero + 0x14) = *(float*)(found + 0x14);
+        // Move only within the current room. Match the world coordinates
+        // checked by interaction_current, without bypassing range or ownership.
+        const float x=*(const float*)(found + 0x2c);
+        *(float*)(hero + 0x2c) = x + (x < 18.f ? 18.f : -18.f);
+        *(float*)(hero + 0x30) = *(const float*)(found + 0x30);
+        if(!interaction_current(seat,found,hero)){
+            npc_log("test: npc-talk rejected before open seat=%d index=%d",seat,pick_idx);
+            return true;
+        }
         char buf[160];
         snprintf(buf, sizeof(buf), "test: npc-talk seat=%d npc=%u safe=%d", seat, unsigned(field(found, 0)), is_safe_area() ? 1 : 0);
         log_line(buf);
