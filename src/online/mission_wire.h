@@ -445,8 +445,12 @@ struct CrewEntry {
     uint8_t look[offsetof(drnet::Character,rare)];
     int8_t stats[13];
     uint16_t weapons[3],stacks[3],carried[8];
+    uint16_t default_action; // native fallback label, never an inventory cell
 };
 static_assert(sizeof(CrewEntry)<=224);
+inline bool valid_default_action(unsigned id,unsigned limit){
+    return !id||(id<=1025&&id<limit);
+}
 // Host tracking is keyed by the life of a thing, not by the seat observing it.
 struct ActionSource {
     uint32_t epoch=0,generation=0,last=0;

@@ -54,6 +54,7 @@ static void project_roster(){
         auto body=thing(FirstMenuBody+i);
         memset(body,0,0x304);field(body,0)=FirstMenuBody+i;body[2]=1;
         *(int*)(body+0x148)=240+i;field(c,4)=FirstMenuBody+i;
+        *(int*)(c+680)=m.default_action;
         c[15]=2;c[16]=1;c[684]=m.slots;*(int*)(c+320)=m.health;
         if(initialize&&m.owner==local_slot()+1)*(int*)0xa10334=240+i;
         memcpy(c+457,m.stats,13);

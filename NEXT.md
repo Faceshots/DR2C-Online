@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 84 | Native Gear fallback
+
+A three-seat P83 run showed two empty slots marked Kung Fu on the host and NONE on both guests. Projection omitted the native default action. It now carries a separately validated ID that cannot enter the movable item grid. A forced P84 repeat showed the correct labels on all three seats. The guests saw the same committed order after 171 and 187 ms with 150 ms one-way delay and 30 ms jitter. The holder and both observers retained their own equipment.
+
 ## Per-guest traffic pressure
 
 Connection setup checks both three-lane and two-lane results. A failed fallback closes cleanly. Per-peer queue pressure temporarily defers optional room previews, leaving control and combat records in their existing lanes. Test under asymmetric real queues before claiming a latency benefit. The P83 muted three-seat run with 150 ms each way and 30 ms jitter retained all distinct items. Both guests saw the reordered team 188 ms after the host. A native fallback label was absent from projected Gear.

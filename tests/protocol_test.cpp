@@ -245,7 +245,11 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==83);
+        CHECK(Version==84);
+        CHECK(drmission::valid_default_action(0,0));
+        CHECK(drmission::valid_default_action(1025,1026));
+        CHECK(!drmission::valid_default_action(1025,1025));
+        CHECK(!drmission::valid_default_action(1026,2048));
         {
             drlight::PreviewPressure a,b;drlight::LinkSample sample{};
             sample.available=true;sample.queue_us=20000;

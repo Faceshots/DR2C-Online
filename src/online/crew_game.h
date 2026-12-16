@@ -32,6 +32,8 @@ static CrewEntry read_crew(int slot){
     entry.id=uint8_t(id);entry.fielded=active&&crew_body(id)&&c[16]==1;
     for(int i=0;i<4;i++)if(seats[i].id&&character[i]==id)entry.owner=i+1;
     entry.health=uint8_t(std::clamp(*(int*)(c+320),0,255));
+    auto fallback=*(int*)(c+680);
+    if(fallback>0&&valid_default_action(unsigned(fallback),weapon_limit))entry.default_action=uint16_t(fallback);
     entry.slots=uint8_t(std::clamp(FN(0x429b50,int,void*)(c),0,3));
     for(int i=0;i<13;i++)entry.stats[i]=int8_t(std::clamp(int(((int8_t*)c)[457+i]),-32,63));
     for(int i=0;i<8;i++)entry.carried[i]=uint16_t(std::clamp(((int*)(c+0x288))[i],0,65535));
@@ -59,6 +61,7 @@ static void trace_car_crew(const CrewEntry &v){
              unsigned(v.slots),unsigned(v.weapons[0]),unsigned(v.weapons[1]),unsigned(v.weapons[2]),
              unsigned(v.stacks[0]),unsigned(v.stacks[1]),unsigned(v.stacks[2]));
     log_line(msg);
+    if(v.fielded){snprintf(msg,sizeof(msg),"test: gear default %u %u",unsigned(v.id),unsigned(v.default_action));log_line(msg);}
 }
 #endif
 static void publish_crew(){
@@ -77,7 +80,8 @@ static void publish_crew(){
     }
 }
 static bool receive_crew(const CrewEntry &v){
-    if(v.slot>=8||v.owner>4||v.fielded>1||v.slots>3||v.bound>7)return false;
+    if(v.slot>=8||v.owner>4||v.fielded>1||v.slots>3||v.bound>7||
+       !valid_default_action(v.default_action,weapon_limit))return false;
     if(!v.id){
         CrewEntry empty{};empty.slot=v.slot;
         if(memcmp(&empty,&v,sizeof(v)))return false;
