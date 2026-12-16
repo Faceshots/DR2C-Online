@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Rain contrast
+
+Two dry-rain-dry controls using the game's weather setting showed a guest rain contrast near twice the host's. The 99.5th percentile positive change over the same upper building rectangle was 84 vs 165 and 81 vs 167. Halve the opacity of the local mission particle pass. A new control measured 91 vs 87 and all 17 paired road labels matched. This comparison includes world motion. It does not claim identical drops or road rain timing. Road bench 60,714 checks and both packet sets passed.
+
+The red can was present on both screens in the archived garage sequence and moved in world space. The native loot magnet attracts loose supplies toward survivors. No evidence of a guest-only duplicate. The earlier host seq 33 appeared at the panel switch. A host backdrop-only publication and a guest visible label draw are different events. The original capture has no receipt trace. Compare receipts on the new build.
+
 ## P84 | Corner lighting for guest props
 
 The native prop plotter shades four different corners using the sprite dimensions, facing, rotation, world anchor and the local light grid. The replica used one ambient sample at the centre. Guest cars, their wheels and ordinary props now use four samples with interpolated static and dynamic light from the received room. No new network data. This does not change wall art, the viewing player's own camera or effects with special colour rules.

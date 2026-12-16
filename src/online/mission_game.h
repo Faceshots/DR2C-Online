@@ -5433,7 +5433,9 @@ static void draw_location_rain(const Scene &scene,const drlight::RoomTint *tint,
                 FN(0x41d4e0,float,float,float)(vx,10.f),unsigned(rng.rnd(1,std::max(1,int((view_h+96.f)/10.f)))),false};
         }
     }
-    const float opacity=std::clamp(.5f+.5f*weather,.5f,.75f);
+    // The replica submits straight-alpha streaks without the native
+    // particle fade. At full rain the old contrast was twice the host's.
+    const float opacity=.5f*std::clamp(.5f+.5f*weather,.5f,.75f);
     unsigned drawn=0;
     for(unsigned i=0;i<count;++i){
         const auto &drop=drops[i];const float x=ox+drop.x*scale,y=oy+drop.y*scale;
