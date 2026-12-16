@@ -1,5 +1,19 @@
 # Where we left off
 
+## Protocol 78 | Generated exits, reconnect and vehicle lighting
+
+Review 38 on the local rear-lamp branch includes b8c74da. No distribution. Keep four-player games on hold until the historical loader failure has a demonstrated cause. Preserve every profile, VM diagnostic, launch manifest and log before retrying any new fault. No evidence identifies another writer.
+
+The local QA report P78-generated-routes.md covers 14 muted fake Steam games across 31 fresh profiles. No script or native fault was flagged. Pre/post digests matched for all 599 indexed files per profile. This does not exclude transient writes. The owner skipped the real two-PC session. Real Steam and sound remain unverified.
+
+- Three 180-second D5 retained LEAVING votes at 300 ms simulated RTT, 5% loss, 30 ms jitter per way. The same survivor returned. All 525 post-recovery presses reached host evaluation exactly once. Run C cut off before the final guest acknowledgement. Add a quiet tail and distinguish retained voting from scene-first recovery in the grader.
+- Generated garage and sewer exits reached by normal movement using bench steering and protected health. Review 37 visited eight garage rooms and backtracked. Review 35 used the ladder in the fifth room. Both named missing P2 and matched eight shared road labels. The garage spare car is separate.
+- Three-seat reviews 33 and 36 kept item 94 and removed 95 and 43 after one departure. Review 38 matched all 16 roster rows and seven road updates per guest. Between the two-person warning and summary the roster changed from 7 to 5, P2 was spectating and only P3 was listed as left behind. Trace P2's health and removal reason during the drive-off before classifying it.
+- Garage 34 displayed 2 instead of 1 at tick 1036. Garage 37 displayed 5 instead of 0 at tick 725. Both had endpoints 2 then 0. Two ticks before the left endpoint the transmitted phase was 4 versus 14. Evaluate that earlier sample on held-out traces with matching generation and tick spacing. Do not tune wall-clock delay on this evidence.
+- The host now sends a validated warm vehicle emitter and a second verified red lamp when present through the existing cosmetic budget. The final three-seat trial delivered 79 of 79 lighting messages per guest. An offline replay of the old spectator capture fitted both lamps on 321 of 333 probes. Still verify a live low-light spectator, camera movement and congested recovery. Synthetic road rain overrides the transmitted weather in these fixtures.
+
+Production build and nine digests verified locally. The separate bench walker and logged attack brackets are test-only. Earlier notes below remain historical.
+
 ## Protocol 78 | controlled physical exits
 
 Two-seat sewer and garage checks used the native ladder and walk-out zone placed in the entry room. P2 walked through a real door. P1 used the native target after the split. Both clients showed the warning naming P2, then reached the same next mission with P2 spectating. The sewer run kept P1 item 28 and did not transfer P2 item 10. Neither participant started with equipment in the final garage run. The queued startcheck grant of eight food and two flashlights accounts for the repeated trunk delta. The game confirmed flashlight ID 103.
