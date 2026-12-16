@@ -3845,6 +3845,10 @@ int main(int argc,char **argv){
              CHECK(!driver_can_depart(true,false));
              CHECK(driver_can_depart(true,true));
              CHECK(driver_can_depart(false,false));
+             CHECK(!use_vehicle_camera({},false,true));
+             CHECK(!use_vehicle_camera({64,128},true,true));
+             CHECK(!use_vehicle_camera({64,128},false,false));
+             CHECK(use_vehicle_camera({64,128},false,true));
              ArrivalMenu arrival{};
              const auto driving=vehicle_menu_pose(1,true);
              CHECK(arrival.project(driving)==driving);

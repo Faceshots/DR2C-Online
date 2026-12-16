@@ -349,7 +349,10 @@ static void host_road_hud(){
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.weather=mission::native_weather();
 #ifdef DRTC_ROAD_BENCH
-    if(getenv("DRTC_TEST_ROAD_RAIN"))hud.weather=1000;
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_RAIN")){
+        *(float*)0x9d62b0=1.f;
+        hud.weather=mission::native_weather();
+    }
 #endif
     hud.colour_phase=road_hud_sent.colour_phase;
     hud.seq=road_hud_sent.seq;
@@ -389,6 +392,14 @@ static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
     if(!drroad::valid(hud)||(hud.special_id&&!engine_valid(road_special_look(hud))))return false;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL")){
+        char line[120];
+        snprintf(line,sizeof(line),"test: road receipt seq=%u active=%d backdrop=%u away=%u weather=%d",
+            unsigned(hud.seq),int(party_active&&guest_on_road),unsigned(hud.backdrop),unsigned(hud.away),int(hud.weather));
+        log_line(line);
+    }
+#endif
     if(party_active&&guest_on_road){road_hud=hud;road_palette_tick=*(const uint32_t*)0x530320;eventvote::host_away=hud.away!=0;}
     return true;
 }

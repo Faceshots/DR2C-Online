@@ -3710,7 +3710,9 @@ static ArrivalCamera native_arrival_camera(uint8_t *hero,int width,int height){
     auto host=survivor[0];
     if(!car||car>Capacity||!host||host[4]!=hero[4]||field(host,0x54)!=car)return {};
     const auto vehicle=thing(car);
-    if(field(vehicle,0)!=car||vehicle[4]!=hero[4]||int8_t(vehicle[0x23a])!=-2)return {};
+    // Native camera framing continues after the drive-in. Publish it only
+    // while both survivors are attached to this exact vehicle and room.
+    if(field(vehicle,0)!=car||vehicle[4]!=hero[4])return {};
     const float x=*(const float*)0xa10340,y=*(const float*)0xa10344;
     if(!std::isfinite(x)||!std::isfinite(y))return {};
     const ArrivalCamera camera{int16_t(std::clamp(x*4.f,-32767.f,32767.f)),
@@ -3735,7 +3737,11 @@ static bool publish(Peer &p,int seat,int n){
     h.tick=*(const uint32_t*)0x7cba40;
     if(!h.room)h.precipitation=uint16_t(std::clamp<int>(native_weather(),0,1000));
 #ifdef DRTC_ROAD_BENCH
-    if(!h.room&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTDOOR_RAIN"))h.precipitation=1000;
+    // Test weather must affect the native host too. Never invent rain in a packet.
+    if(!h.room&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTDOOR_RAIN")){
+        *(float*)0x9d62b0=1.f;
+        h.precipitation=uint16_t(native_weather());
+    }
 #endif
     auto &hint=h.interaction;
     hint.menu=car_pose(hero);
@@ -4535,7 +4541,12 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     if(!car_menu.shown&&!car_menu.button.held){car_menu.sel=0;car_menu.since=now;}
 #ifdef DRTC_ROAD_BENCH
     const bool hold_drive=getenv("DRTC_TEST_HOLD_CAR")&&getenv("DRTC_FAKE_STEAM");
-    if(hold_drive&&(n==3||pose==InVehicle))v.buttons=now-car_menu.since>=250?1:0;
+    // The initial ride has an extra exit option ahead of the drive action.
+    if(hold_drive&&(n>=3||pose==InVehicle)){
+        if(n>=3)car_menu.sel=(car_menu.word[0]==0)?1:0;
+        const auto delay=getenv("DRTC_TEST_HOLD_DELAY");
+        v.buttons=now-car_menu.since>=(delay?strtoull(delay,nullptr,10):250)?1:0;
+    }
 #else
     constexpr bool hold_drive=false;
 #endif
@@ -4552,7 +4563,7 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     if(nav)car_menu.sel=(car_menu.sel+nav+n)%n;
     bool pressed=car_menu.button.poll(car_menu.word[car_menu.sel],v.buttons,nav!=0,now);
     if(static const char *tp=getenv("DRTC_TEST_GUEST_CAR");tp&&now-car_menu.since>strtoull(tp,nullptr,10)&&
-       !(hold_drive&&n==3)){
+       !(hold_drive&&n>=3)){
         car_menu.sel=n-1;
 #ifdef DRTC_ROAD_BENCH
         if(getenv("DRTC_TEST_RETURN_CAR")&&n>1)car_menu.sel=0;
@@ -5562,7 +5573,7 @@ static void render(){
     DrawPosition view{center.x+pan_x+camera_offset.x+guest_camera_rumble.x,
                       center.y+pan_y+camera_offset.y+guest_camera_rumble.y};
     const auto arrival=s.header.arrival_camera;
-    if(!preview&&in_vehicle(camera)&&(camera.pose&CarArriving)&&arrival.active()){
+    if(use_vehicle_camera(arrival,preview,in_vehicle(camera))){
         view={arrival.x*.25f,arrival.y*.25f};
         if(interp_active)remote_interpolation.sample_arrival_camera(now_ms,view.x,view.y);
     }
@@ -5845,7 +5856,7 @@ static void render(){
                         car_hint_position=xy;hint_car=items[k].raw;
                     }
                     uint32_t shake_tick=0;
-                    const unsigned wheel=interp_active&&arrival.active()?
+                    const unsigned wheel=interp_active&&arrival.active()&&(camera.pose&CarArriving)?
                         remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms)),guest_tick(),shake_tick):a.step;
                     // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
                     // up a little more. The wheels and body bounce use the same sampled native tick.

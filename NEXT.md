@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Shared car view and four-client pilot
+
+The owner cleared isolated four-client tests. Stable publication remains on hold. The first 180 s A1 trial at 0206b4f admitted all four (fourth boot +39516 ms). All ten stop states and 40 inventory rows matched on all four copies. All 55 paired supply labels agreed. One host publication was not drawn by any guest. No critical markers. This is one trial only and does not resolve the historical startup faults.
+
+Use the existing validated arrival camera throughout the shared ride when P1 and the guest occupy the same car. The fast wheel stream remains drive-in only. At the Rest Stop the gap between median car offsets fell from 62.71 px to 0.07 px for P2 and P3. P2 held drive with P1 outside. Driveout was blocked until P1 returned, then committed once. All 51 labels matched. A P2 disconnect during OH NO kept the same Stay vote through the five-second countdown. The test now sets native weather on a fake host instead of inventing guest rain, records validated HUD receipts separately from draws and selects Drive even with the extra arrival option. The road bench passed 60,696 checks plus both hostile packet sets. No wire changes.
+
 ## P84 | Passenger count colours
 
 Use the existing guest occupancy counts for a white, spaced count and red INSIDE CAR text, changing the words to lime at full occupancy. Suppress an empty count. Keep USE TO GET IN separate. No wire change. The final road bench passed 60,692 checks, 100,000 malformed packets and 20,000 structured cases.

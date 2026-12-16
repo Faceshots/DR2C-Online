@@ -28,6 +28,9 @@ struct ArrivalCamera {
     int16_t x=INT16_MIN,y=0; // Quarter pixels. The missing value leaves the camera on the guest's survivor.
     bool active()const{return x!=INT16_MIN;}
 };
+inline bool use_vehicle_camera(ArrivalCamera c,bool preview,bool aboard){
+    return !preview&&aboard&&c.active();
+}
 inline bool valid_arrival_camera(ArrivalCamera c,int columns,int rows){
     constexpr int Margin=256*4;
     return c.active()?c.x>=-Margin&&c.y>=-Margin&&c.x<=columns*64+Margin&&c.y<=rows*64+Margin:c.y==0;
