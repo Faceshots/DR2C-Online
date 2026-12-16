@@ -73,6 +73,32 @@ int main(int argc,char **argv){
         CHECK(!road_bench::summary_driver("1",1,nullptr));
         CHECK(!road_bench::summary_driver("1",2,"MISSION SUMMARY"));
         CHECK(!road_bench::summary_driver("1",1,"The Way Out"));
+        using Case=road_bench::ExitCase;
+        using Exit=road_bench::SplitExit;
+        CHECK(road_bench::exit_case(nullptr)==Case::Default);
+        CHECK(road_bench::exit_case("1")==Case::Default);
+        CHECK(road_bench::exit_case("stay")==Case::Stay);
+        CHECK(road_bench::exit_case("split")==Case::Split);
+        CHECK(road_bench::exit_case("spare")==Case::Spare);
+        for(bool host:{true,false}){
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Garage,"OH NO!",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Split,Exit::Garage,"OH NO!",host)==int(host));
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Garage,"The Way Out",host)==1);
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Sewer,"The Way Out",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Spare,Exit::Garage,"Let's Roll!",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Default,Exit::Garage,"Let's Roll!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Spare,Exit::Sewer,"Let's Roll!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Off,"OH NO!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Default,Exit::Garage,"OH NO!",host)==1);
+        }
+        CHECK(road_bench::guard_pair(1,1,true,1));
+        CHECK(road_bench::guard_pair(1,1,true,5));
+        CHECK(!road_bench::guard_pair(1,1,true,6));
+        CHECK(!road_bench::guard_pair(1,1,true,0));
+        CHECK(!road_bench::guard_pair(1,1,true,-1));
+        CHECK(!road_bench::guard_pair(1,2,true,1));
+        CHECK(!road_bench::guard_pair(0,0,true,1));
+        CHECK(!road_bench::guard_pair(1,1,false,1));
         using Gate=road_bench::Admission;
         Gate cold{1000};
         CHECK(cold.poll(36031,false,4,3,true)==Gate::Waiting);

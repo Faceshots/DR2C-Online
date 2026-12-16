@@ -506,7 +506,12 @@ static void car_menu_pick(int seat,int word,bool continuous=false){
 #ifdef DRTC_ROAD_BENCH
 // Exercise the actual host menu words, without injecting desktop keys,
 // setting the ignition state, ending the mission or overriding the vote.
-static uint32_t bench_departing;
+static uint32_t bench_departing,bench_regroup;
+static road_bench::ExitCase bench_exit_case(){
+    static const auto mode=getenv("DRTC_FAKE_STEAM")?
+        road_bench::exit_case(getenv("DRTC_TEST_EXIT_CHOICES")):road_bench::ExitCase::Default;
+    return mode;
+}
 static void bench_host_drive(){
     static const bool enabled=getenv("DRTC_TEST_HOST_DRIVE")&&getenv("DRTC_FAKE_STEAM");
     if(!enabled||!active||!hosting)return;
@@ -515,7 +520,7 @@ static void bench_host_drive(){
     static int last;
     const uint64_t now=GetTickCount64();
     if(!visit){visit=epoch;start=now;last=-1;}
-    if(visit!=epoch||bench_departing==epoch||now<start+7500||now>start+19500||now<at||hold_since||
+    if(visit!=epoch||bench_departing==epoch||now<start+7500||now>start+(bench_exit_case()==road_bench::ExitCase::Spare?140000:19500)||now<at||hold_since||
        vote_showing()||panel::freeze()||panel::opened||npcdlg::host_viewing())return;
     if(getenv("DRTC_TEST_RELEASE_DRIVE")&&now>=start+16400&&now<start+17500)return;
     auto t=survivor[0];
@@ -550,7 +555,7 @@ static bool get_in_car(int seat,uint8_t *t){
 // script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
 #ifdef DRTC_ROAD_BENCH
-static void test_route_input(uint8_t *hero);
+template<bool Follow=false> static void test_route_input(uint8_t *hero,Input *intent=nullptr);
 static uint32_t walk_epoch,entry_epoch;
 static float entry_x,walk_y;
 static uint64_t walk_started;
@@ -786,6 +791,10 @@ static void read_human_input(uint8_t *t){
         }
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"input-apply",epoch,p.applied_input,seat);
+        // Test only. Supply movement to the existing host input path after
+        // Stay resolves. Keep normal collision, door and ownership checks.
+        if(seat==1&&epoch&&bench_regroup==epoch&&!p.input_barrier&&getenv("DRTC_TEST_ROUTE"))
+            test_route_input<true>(t,&v);
 #endif
         p.pending_attack_ticks=0; // input read this tick
     }else{
@@ -3134,7 +3143,7 @@ static bool survivor_solid(uint8_t *hero,int x,int y){
 #ifdef DRTC_ROAD_BENCH
 // Opt-in, isolated road bench. Route through existing rooms using normal
 // movement, doors and Use. Never create a door or move an entity directly.
-static void test_route_input(uint8_t *hero){
+template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
     using road_bench::SplitExit;
     static const auto route=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
     static uint32_t first;
@@ -3152,7 +3161,42 @@ static void test_route_input(uint8_t *hero){
        (route!=SplitExit::Garage&&route!=SplitExit::Sewer))return;
     const auto now=GetTickCount64();
     if(!first){first=epoch;start=now;}
-    if(epoch!=first||now-start<3100||now-start>95000)return;
+    const bool spare=route==SplitExit::Garage&&bench_exit_case()==road_bench::ExitCase::Spare;
+    if(epoch!=first||field(hero,0x54)||now-start<(Follow?0:3100)||
+       now-start>(bench_regroup==epoch?175000:95000))return;
+    // Issued from the host's first-mission input step, never from a timer on the road.
+    if constexpr(!Follow){
+        static const bool protect=road_bench::enabled(getenv("DRTC_TEST_ROUTE_VITALITY"));
+        static uint64_t due;
+        if(protect&&now>=due&&survivor[0]==hero&&survivor[1]&&character[0]!=character[1]&&
+           alive_on_team(character[0])&&alive_on_team(character[1])){
+            due=now+1000;
+            for(int i=0;i<2;++i){
+                const int id=character[i];
+                auto c=FN(0x428ae0,uint8_t*,int)(id);
+                auto &hp=*(int*)(c+320);
+                if(road_bench::guard_pair(first,epoch,c[16]==1&&crew_body(id)==survivor[i],hp)){
+                    hp=6;
+                    log_line(i?"test: P2 route health protected":"test: P1 route health protected");
+                }
+            }
+        }
+    }
+    if(bench_regroup==epoch){
+        auto leader=survivor[0],buddy=survivor[1];
+        if(!leader||!buddy||leader==buddy||!alive_on_team(character[0])||!alive_on_team(character[1]))return;
+        const bool together=leader[4]==buddy[4]&&std::hypot(*(float*)(leader+0x2c)-*(float*)(buddy+0x2c),
+                                                           *(float*)(leader+0x30)-*(float*)(buddy+0x30))<=24.f;
+        if constexpr(Follow){
+            if(together)return;
+            goal=leader[4];
+            if(goal<=0||goal>=200||!room_built(goal))return;
+        }else{
+            static bool announced;
+            if(!together)return;
+            if(!announced){log_line("test: living P2 rejoined P1 in reach");announced=true;}
+        }
+    }
     const int here=hero[4];
     const float px=*(float*)(hero+0x2c),py=*(float*)(hero+0x30);
     const auto grid=resident_grid(here);
@@ -3161,7 +3205,7 @@ static void test_route_input(uint8_t *hero){
         const bool change=previous!=here;
         previous=here;next=now+80;
         seen[here]=true;routed=false;
-        if(goal<0||change){
+        if(!Follow&&(goal<0||change)){
             goal=-1;
             for(int id=1;id<=Capacity;id++){
                 auto t=thing(id);
@@ -3170,7 +3214,10 @@ static void test_route_input(uint8_t *hero){
                     char q[145];snprintf(q,sizeof(q),"test: route object %d kind %d room %d rad %.1f %.1f",id,t[2],t[4],*(float*)(t+0xac),*(float*)(t+0xb0));log_line(q);
                 }
                 float rx=*(float*)(t+0xac),ry=*(float*)(t+0xb0);
-                if(route==SplitExit::Garage?(rx!=8||ry!=26):(rx!=4||ry!=4))continue;
+                if(spare){
+                    if(t[2]!=3||t[3]!=3||field(t,0x54)||!(*(float*)(t+0xcc)>0.f)||
+                       (mission_car_epoch==epoch&&mission_car==id))continue;
+                }else if(route==SplitExit::Garage?(rx!=8||ry!=26):(rx!=4||ry!=4))continue;
                 goal=t[4];object=id;break;
             }
             if(change||goal>=0){
@@ -3180,8 +3227,8 @@ static void test_route_input(uint8_t *hero){
         dx=dy=0;
         door_dir=-1;
         if(here==goal){
-            auto t=thing(object);
-            if(field(t,0)!=object||t[4]!=here||!*(void**)(t+0x94))return;
+            auto t=Follow?survivor[0]:thing(object);
+            if(!t||t[4]!=here||(!Follow&&(field(t,0)!=object||!*(void**)(t+0x94))))return;
             tx=int(*(float*)(t+0x2c));ty=int(*(float*)(t+0x30));
         }else{
             int queue[200]={here},step[200]{},sx[200]{},sy[200]{};
@@ -3279,9 +3326,15 @@ static void test_route_input(uint8_t *hero){
         if(len>0){dx/=len;dy/=len;}
         routed=true;
     }
+    if constexpr(Follow){
+        if(!routed)return;
+        intent->x=int8_t(std::lround(127*dx));intent->y=int8_t(std::lround(127*dy));
+        intent->buttons=door_dir>=0&&std::hypot(tx-px,ty-py)<20&&now%200<80?4:0;
+        return;
+    }
     *(float*)(hero+0x16c)=dx;*(float*)(hero+0x170)=dy;
     if(dx||dy)*(float*)(hero+0x158)=FN(0x41d4e0,float,float,float)(dx,dy);
-    if(!routed||std::hypot(tx-px,ty-py)>24)return;
+    if(!routed||std::hypot(tx-px,ty-py)>(spare&&here==goal?72:24))return;
     const bool use=now%200<80;
     *(uint32_t*)(hero+0x260)=use?4:0;
     // Host input was synthesized after the native input read. Use the
@@ -3305,9 +3358,23 @@ static void test_route_input(uint8_t *hero){
         *(uint32_t*)(hero+0x274)=*(uint32_t*)0x530320;
         if(here==goal&&object>0){
             auto target=FN(0x45b9b0,uint8_t*,uint8_t*,int)(hero,8);
+            // The synthesized movement runs after the local cursor update.
+            // If it has no target, use the same native reach check as P2.
+            if(spare&&!target){
+                auto car=thing(object);
+                if(field(car,0)==object&&car[2]==3&&car[3]==3&&car[4]==here&&
+                   !(mission_car_epoch==epoch&&mission_car==object)&&!field(car,0x54)&&
+                   !field(hero,0x54)&&!field(hero,0x200)&&*(float*)(car+0xcc)>0.f&&*(void**)(car+0x94)&&
+                   std::hypot(*(float*)(car+0x2c)-px,*(float*)(car+0x30)-py)<40.f&&
+                   FN(0x45b800,int,void*,void*,int,int)(hero,car,8,0)){
+                    log_line("test: spare car native reach confirmed");
+                    target=car;
+                }
+            }
             if(target==thing(object)&&target[4]==here&&*(void**)(target+0x94)){
                 *(uint32_t*)(hero+0x270)=0;
-                log_line("test: natural exit selected");open_dialogue(target,hero);
+                log_line(spare?"test: native spare car selected":"test: natural exit selected");
+                open_dialogue(target,hero);
             }
         }
     }

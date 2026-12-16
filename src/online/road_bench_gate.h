@@ -47,6 +47,29 @@ inline int exit_pick(SplitExit route,const char *title){
     return !std::strcmp(title,"The Way Out")?(route==SplitExit::Sewer?0:1):-1;
 }
 
+enum class ExitCase { Default, Stay, Split, Spare };
+inline ExitCase exit_case(const char *setting){
+    if(setting&&!std::strcmp(setting,"stay"))return ExitCase::Stay;
+    if(setting&&!std::strcmp(setting,"split"))return ExitCase::Split;
+    if(setting&&!std::strcmp(setting,"spare"))return ExitCase::Spare;
+    return ExitCase::Default;
+}
+inline int scripted_pick(ExitCase mode,SplitExit route,const char *title,bool host){
+    if(!title||route==SplitExit::Off)return -1;
+    if(!std::strcmp(title,"OH NO!")){
+        if(mode==ExitCase::Stay)return 0;
+        if(mode==ExitCase::Split)return host?1:0;
+    }
+    if(mode==ExitCase::Spare&&route==SplitExit::Garage&&!std::strcmp(title,"Let's Roll!"))return 0;
+    return exit_pick(route,title);
+}
+
+// The fixture can protect a living pair in the first mission only.
+// Never enqueue a script in a later dictionary or revive an absent seat.
+inline bool guard_pair(uint32_t first,uint32_t current,bool deployed,int hp){
+    return first&&current==first&&deployed&&hp>0&&hp<6;
+}
+
 struct Route {
     bool finished=false, picked=false, submitted=false;
     bool ready(bool shared_host,bool in_location,bool peer_ready,bool blocked){

@@ -676,10 +676,13 @@ static void test_vote_clicks(){
     const char *summary_mode=getenv("DRTC_TEST_SUMMARY_OK");
     summary=hosting&&getenv("DRTC_FAKE_STEAM")&&modal()&&
         road_bench::summary_driver(summary_mode,ballot.count,(const char*)data());
-    if(hosting&&modal()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")){
-        const int pick=road_bench::exit_pick(road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),
-                                              (const char*)data());
-        spec=pick<0?nullptr:(pick?"2900:1":"2900:0");
+    const auto mode=mission::bench_exit_case();
+    if(modal()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")&&
+       (hosting||mode!=road_bench::ExitCase::Default)){
+        const int pick=road_bench::scripted_pick(mode,road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),
+                                                   (const char*)data(),hosting);
+        if(hosting)spec=pick<0?nullptr:(pick?"2900:1":"2900:0");
+        else if(pick>=0)spec=pick?"1250:1":"1250:0";
     }
     if(summary)spec=!strcmp(summary_mode,"observe")?"3000:0":"1250:0";
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
@@ -778,6 +781,7 @@ static void vote_tick(){
             static uint32_t voted;
             int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
 #ifdef DRTC_ROAD_BENCH
+            if(mission::bench_exit_case()!=road_bench::ExitCase::Default)return;
             if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")){
                 const int pick=road_bench::exit_pick(road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),prompt.title);
                 if(pick>=0&&pick<prompt.count)c=pick;
@@ -817,6 +821,14 @@ static void vote_tick(){
         int winner=pending_choice;
         for(int i=0;i<4;i++)if(marks.picks[i]==winner&&now-launched[i]<flight_ms+impact_ms)return;
 
+#ifdef DRTC_ROAD_BENCH
+        const auto mode=mission::bench_exit_case();
+        if((mode==road_bench::ExitCase::Stay||mode==road_bench::ExitCase::Split)&&
+           !strcmp((const char*)data(),"OH NO!")){
+            log_line(winner?"test: resolved Just GO":"test: resolved Stay");
+            if(!winner)mission::bench_regroup=mission::epoch;
+        }
+#endif
         num(0x13e8)=num(0x13ec);num(0x179c)=winner;num(0x17a4)=winner;
         num(0x17a0)=1;resolving=true;
     }

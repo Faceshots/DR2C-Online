@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Stay, roll-off and garage vehicle controls
+
+The isolated road bench has stay, split and spare settings for DRTC_TEST_EXIT_CHOICES. Use matching settings on two fake Steam seats with the garage route. After a Stay result the host supplies P2 movement through normal movement and collision checks, so this does not measure client input latency. DRTC_TEST_ROUTE_VITALITY=1 protects the living pair during the first mission only. Do not schedule mission-local words after the road transition. The preserved split-a diagnostic identified the expired test word qa-topup. This does not explain the older startup incidents.
+
+Two clients saw Stay win 18 to 5 and reunited through five crossings. Both boarded at the next stop with original items. In a separate garage run both saw the spare car ballot and missing guest warning. Just GO left P2 spectating with no P2 gear in the party or trunk. The final host road label lacked a guest sample, though all 20 paired labels and the next stop matched. The successful approach selected the actual native car. The added reach fallback did not fire. See the private P84 qualification report. The guest defaulted to FLOOR IT on a passive Rest Stop arrival while P1 saw LET'S BOOGIE. Investigate before release.
+
 ## P84 | Mission summary and split exits
 
 The campaign bench could submit the one-choice summary before the button test ran. With fake Steam and DRTC_TEST_SUMMARY_OK the dedicated driver now owns that ballot. Set the value to observe for a 3,000 ms wait after the choice becomes drawable. Production timing and protocol are unchanged. For the garage walk-out, replace the direct guest vote with DRTC_TEST_VOTE_CLICKS=1250:1 on the guest. Both exit and Just GO are index 1 here. The sewer ladder uses index 0 for the first question.
