@@ -36,12 +36,12 @@ static int cloud_storage(int argc,char **argv){
     char label[48],keypath[65]{};
     int n=snprintf(label,sizeof(label),"profile-v2/%llu",self_id);
     uint8_t hash[32]{};BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE h=nullptr;
-    bool ok=n>0&&n<int(sizeof(label))&&BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
+    bool hashed=n>0&&n<int(sizeof(label))&&BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
         BCryptCreateHash(alg,&h,nullptr,0,nullptr,0,0)>=0&&BCryptHashData(h,(PUCHAR)label,n,0)>=0&&
         BCryptFinishHash(h,hash,32,0)>=0;
     if(h)BCryptDestroyHash(h);
     if(alg)BCryptCloseAlgorithmProvider(alg,0);
-    if(!ok)return 11;
+    if(!hashed)return 11;
     for(int i=0;i<16;i++)snprintf(keypath+2*i,3,"%02X",unsigned(hash[i]));
     if(snprintf(remote,sizeof(remote),"%s\\..\\cloud\\%s\\remote.bin",config,keypath)>=int(sizeof(remote))||
        snprintf(local,sizeof(local),"%s\\..\\cloud\\%s\\local.bin",config,keypath)>=int(sizeof(local)))return 11;
