@@ -1,6 +1,6 @@
-    { L"Launch Online.ps1", "2a6ae907a72554ef80dbab50d2d9294aca20b732a5614ce877874b719080b877" },
+    { L"Launch Online.ps1", "3461f5fe540f695ea98796dc672ed8aaa975f372706565cf03d0f663dd33fc23" },
     { L"Installed Online.ps1", "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c" },
     { L"Sync Online.ps1", "b1c331d5f9d89c8720927843da85100ec81d050cc317616e324dc152a204a47b" },
-    { L"Cloud Profile.ps1", "cd87ce483c7a26a1385377e239d2929fb70725726fd65fb9893d865bc3faf358" },
+    { L"Cloud Profile.ps1", "d6d661ef4c9d92ef6baec480c8741aa47b853b1b36cbcfefa13bbe14fa08bfcd" },
     { L"Feature Settings.ps1", "cbf3837b11a3e55ed5cfdb140f0cf31fe8f2d320c1c26821b5ece52a1b052937" },
     { L"Content Catalog.ps1", "219fc199c0da12a4d7f0fd4053557126764330b383d763199a53ce1a68d2d3ca" },

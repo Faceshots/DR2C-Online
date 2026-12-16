@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Optional local profile import
+
+Launch Online.ps1 -ImportLegacyProfile copies only eligible durable progression from the previous online Profile directory to the active verified account, then returns before gameplay or Cloud transfer. Invoke only for the known owner of that old profile. Normal launch does not infer ownership. An existing Cloud base, account progress, pending restore, mismatched claim or changed active account blocks import. Preferences, journals and other local files are excluded. The source stays in place. A prior account claim cannot be reused by a second account.
+
+Synthetic directories passed the account, corruption, replay and conflict checks. A separate import test covered five files, unchanged originals, preserved preferences, wrong active account, second import and another account. Still test the real Steam identity probe and real Cloud conflict flow manually on an approved backup. No real installation or save used.
+
 ## P84 | Interrupted installation
 
 Setup and launch still refuse an installation with update.pending. Update Online.ps1 now accepts -Recover as a separate operation. It does not contact GitHub, start the game or touch unlisted profile data. Under the cache lock it verifies the entire known list of previous and proposed file digests before restoring any file. Replaced files are restored atomically. A file added by the interrupted install is removed only if its digest still matches. A failed setup leaves the record for a retry. Old ID-only markers cannot establish the previous file inventory and require a verified reinstall.

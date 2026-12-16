@@ -101,6 +101,47 @@ function Online-CloudRestore($paths) {
     }
     [IO.File]::Delete($journal)
 }
+# Explicit, one-account migration. Never infer the owner of old saves
+# during launch. Only durable data from this install's previous layout.
+function Import-OnlineLegacyProfile([string]$root,[string]$game,[string]$account){
+    $paths=Online-AccountPaths $root $account
+    $source=Join-Path $root 'Profile\.madgarden\DR2C'
+    $claim=Join-Path $root 'Profile\legacy-import.owner'
+    $archive=Join-Path $paths.Dir 'legacy-import.bin'
+    foreach($node in @((Split-Path -Parent $source),$source,$claim,$archive)){
+        if((Test-Path -LiteralPath $node) -and ((Get-Item -LiteralPath $node -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Legacy import link refused.'
+        }
+    }
+    if(!(Test-Path -LiteralPath $source -PathType Container)){throw 'No previous online profile found.'}
+    if((Test-Path -LiteralPath $claim) -and [IO.File]::ReadAllText($claim) -cne $paths.Key){
+        throw 'The previous profile has already been claimed.'
+    }
+    if((Test-Path -LiteralPath (Join-Path $paths.Dir 'restore-pending.bin')) -or
+       (Test-Path -LiteralPath (Join-Path $paths.Dir 'base.txt')) -or
+       (Get-ChildItem -LiteralPath $paths.Save -Force | Where-Object {Online-CloudFile $_.Name})){
+        throw 'Import requires an empty local account with no pending restore or sync history.'
+    }
+    $eligible=$false
+    foreach($file in Get-ChildItem -LiteralPath $source -Force){
+        if(!$file.PSIsContainer -and (Online-CloudFile $file.Name)){$eligible=$true}
+        if((Online-CloudFile $file.Name) -and ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Legacy save link refused.'
+        }
+    }
+    if(!$eligible){throw 'No previous online saves found.'}
+    if((Online-ProfileId $game) -cne $account){throw 'Account changed before import.'}
+    # Claim before staging to avoid leaving another account a readable
+    # snapshot if interrupted. A failed attempt can retry on this account.
+    if(!(Test-Path -LiteralPath $claim)){Online-CloudWrite $claim ([Text.Encoding]::ASCII.GetBytes($paths.Key))}
+    Online-CloudPack $source $archive
+    if(!(Online-CloudRead $archive).Count){
+        throw 'No eligible progression in the previous profile.'
+    }
+    if((Online-ProfileId $game) -cne $account){throw 'Account changed while staging progress.'}
+    Online-BeginRestore $paths $archive
+    Online-CloudRestore $paths
+}
 function Online-CloudChoice {
     Add-Type -AssemblyName System.Windows.Forms
     [Windows.Forms.MessageBox]::Show("This PC and Steam Cloud have different online progress. Both copies were backed up.`n`nYes: use Cloud. No: keep this PC. Cancel: play locally.",

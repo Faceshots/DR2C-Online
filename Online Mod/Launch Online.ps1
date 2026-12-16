@@ -1,4 +1,7 @@
-param([switch]$Windowed,[switch]$Probe,[switch]$HostTest,[switch]$SmokeTest,[switch]$TitleTest,[switch]$PrepareOnly,[switch]$Vanilla,[switch]$Installed,[ValidatePattern('^[0-9]{1,20}$')][string]$ConnectLobby)
+param([switch]$Windowed,[switch]$Probe,[switch]$HostTest,[switch]$SmokeTest,[switch]$TitleTest,[switch]$PrepareOnly,[switch]$Vanilla,[switch]$Installed,[ValidatePattern('^[0-9]{1,20}$')][string]$ConnectLobby,[switch]$ImportLegacyProfile)
+if($ImportLegacyProfile -and ($SmokeTest -or $TitleTest -or $HostTest -or $Probe -or $PrepareOnly -or $ConnectLobby)){
+    throw 'Run legacy import separately.'
+}
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
 . (Join-Path $root 'Sync Online.ps1')
@@ -27,6 +30,11 @@ try {
     }else{
         $profileAccount=Online-ProfileId $game
         $paths=Online-AccountPaths $root $profileAccount
+        if($ImportLegacyProfile){
+            Import-OnlineLegacyProfile $root $game $profileAccount
+            Write-Host 'Previous online progress copied locally. The original was kept. Launch again to play.'
+            return
+        }
         $profile=$paths.Profile
         $save=$paths.Save
         # No unowned journal, local library, preference or legacy save is imported automatically.
