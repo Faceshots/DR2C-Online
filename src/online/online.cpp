@@ -81,6 +81,7 @@ struct Peer {
     uint64_t proof_until=0,patch_window=0;
     unsigned patch_records=0;
     bool patch_lane=false;
+    drlight::PreviewPressure preview_pressure{};
     drnet::Repeats<drfloat::Text> lines{};
     drnet::Repeats<drfloat::Glyph> glyphs{};
     drnet::Repeats<drfire::Smoke> smoke{};
@@ -421,16 +422,15 @@ static bool connection_authorized(const SteamNetConnectionInfo_t &info){
     bool authenticated=!(info.m_nFlags&(k_nSteamNetworkConnectionInfoFlags_Unauthenticated|k_nSteamNetworkConnectionInfoFlags_Unencrypted|k_nSteamNetworkConnectionInfoFlags_LoopbackBuffers));
     return allowed(id,authenticated)&&(hosting||id==host_id);
 }
-static bool configure_lanes(HSteamNetConnection conn){
+static int configure_lanes(HSteamNetConnection conn){
     if(!sockets||!conn)return false;
     // Lane 0 (priority 0, highest-frequency 60 Hz packet): unreliable PlayerMotion.
     // Lane 1 (priority 1): single ordered reliable stream (preserves causal order of MissionEnd/Recovery/Scenes).
     // Optional resident terrain is served only after both gameplay lanes.
     const int priorities[3]={0,1,2};
     const uint16 weights[3]={1,1,1};
-    if(sockets->ConfigureConnectionLanes(conn,3,priorities,weights)==k_EResultOK)return true;
-    sockets->ConfigureConnectionLanes(conn,2,priorities,weights);
-    return false;
+    if(sockets->ConfigureConnectionLanes(conn,3,priorities,weights)==k_EResultOK)return 3;
+    return sockets->ConfigureConnectionLanes(conn,2,priorities,weights)==k_EResultOK?2:0;
 }
 // Tests only (DRTC_TEST_NET_LOG=1): opt-in per-type/per-lane application telemetry and Steam transport status.
 namespace netlog {
@@ -562,6 +562,13 @@ static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
     if(session.host?(!drnet::cosmetic_type(type)&&type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion&&type!=Type::CombatFx):type!=Type::MissionInput)return false;
     if((drnet::cosmetic_type(type)||type==Type::BloodEvents||type==Type::CombatFx) && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
+    if(type==Type::RoomPrefetch){
+        if(!peer.patch_lane)return false;
+        auto now=GetTickCount64();
+        if(now>=peer.preview_pressure.next)
+            peer.preview_pressure.observe(now,lighting_link_sample(sockets,connection));
+        if(!peer.preview_pressure.allow(now))return false;
+    }
     if(type==Type::LiveLight || type==Type::LiveEmitters){
         if(!peer.patch_lane)return false;
         const auto now=GetTickCount64();
@@ -668,7 +675,9 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
         }
         p->last_message=p->connected_at=GetTickCount64();uint8_t seed[16]={};
         if(hosting&&BCryptGenRandom(nullptr,seed,sizeof(seed),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0){close_connection(*p,"Nonce generation failed");return;}
-        p->patch_lane=configure_lanes(handle);
+        const int lanes=configure_lanes(handle);
+        if(!lanes){close_connection(*p,"Lane setup failed");set_status("Steam could not configure game traffic.");return;}
+        p->patch_lane=lanes==3;
         p->lines={};p->glyphs={};p->smoke={};
         p->seen_lines={};p->seen_glyphs={};p->seen_smoke={};
         p->session.begin(hosting,dr_content_fingerprint,seed);

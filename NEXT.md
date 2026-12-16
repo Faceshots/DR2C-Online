@@ -1,5 +1,9 @@
 # Where we left off
 
+## Per-guest traffic pressure
+
+Connection setup checks both three-lane and two-lane results. A failed fallback closes cleanly. Per-peer queue pressure temporarily defers optional room previews, leaving control and combat records in their existing lanes. Test under asymmetric real queues before claiming a latency benefit. The P83 muted three-seat run with 150 ms each way and 30 ms jitter retained all distinct items. Both guests saw the reordered team 188 ms after the host. A native fallback label was absent from projected Gear.
+
 ## Zombie attack history
 
 In 159 archived labels outside the original analysis, 8,662 of 8,665 occurrences of the 4,3,2,?,0 pattern ended with a hidden 1. Three were 0. Only infer that visual tick with recent same-generation history and an ordinary two-tick gap. Exact observations and the committed scene win. This improves a narrow ambiguous case. It is not an overall animation agreement score. Validate in new live captures.

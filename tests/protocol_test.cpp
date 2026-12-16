@@ -246,6 +246,13 @@ int main(int argc,char **argv){
     {
         using namespace drmission;
         CHECK(Version==83);
+        {
+            drlight::PreviewPressure a,b;drlight::LinkSample sample{};
+            sample.available=true;sample.queue_us=20000;
+            a.observe(100,sample);CHECK(!a.allow(349)&&a.skipped==1&&b.allow(100));
+            sample.queue_us=0;a.observe(200,sample);CHECK(!a.allow(300)&&a.allow(350));
+            sample.pending_bytes=16384;a.observe(400,sample);CHECK(!a.allow(420));
+        }
         for(auto t:{Type::MenuCommand,Type::DragInput,Type::RosterInput,Type::VotePick,Type::RoadPause,Type::ReturnLobby,Type::NpcAction}){
             CHECK(blocked_command(t,true,false)&&blocked_command(t,false,true));
             CHECK(!blocked_command(t,false,false));
