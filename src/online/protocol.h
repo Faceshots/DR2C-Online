@@ -20,7 +20,7 @@
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(82);
+DRTC_PROTOCOL_VERSION(83);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
@@ -116,6 +116,42 @@ template<class T> struct Repeats {
         next=now+55;return sizeof(Event)*count;
     }
 };
+constexpr size_t RewardHeader=8;
+inline bool reward_type(Type t){return t==Type::Collect||t==Type::Award||t==Type::StatGain;}
+struct RewardLedger {
+    uint32_t run=0,last=0,amounts[35]{},levels[61]{};
+    uint64_t achievements=0;
+    bool take(uint32_t expected,const uint8_t *header){
+        auto id=rd32(header),serial=rd32(header+4);
+        if(!id||id!=expected||!serial||(run&&id<run))return false;
+        if(run!=id){*this={};run=id;}
+        if(serial<=last)return false;
+        last=serial;return true;
+    }
+    bool award(unsigned key,unsigned count){
+        if(key>60||!count||count>99)return false;
+        if(!key){if(levels[0]+count>999)return false;levels[0]+=count;return true;}
+        if(count<=levels[key])return false;
+        levels[key]=count;return true;
+    }
+    bool stat(unsigned key,uint32_t delta){
+        if(!delta)return false;
+        if(key>=64&&key<114&&delta==1){
+            uint64_t flag=uint64_t(1)<<(key-64);
+            if(achievements&flag)return false;
+            achievements|=flag;return true;
+        }
+        if(key>=35)return false;
+        if(key==34){if(delta<=amounts[key]||delta>1000000)return false;amounts[key]=delta;return true;}
+        if(key>=10&&key<=32){
+            if(delta!=1||amounts[key])return false;
+            amounts[key]=1;return true;
+        }
+        const uint32_t cap=key==0?1000000:key==33?1000000:10000;
+        if(delta>cap-amounts[key])return false;
+        amounts[key]+=delta;return true;
+    }
+};
 inline size_t body_bytes(Type t){
     switch(t){
     case Type::MissionActorRemovals:return sizeof(drmission::ActorRemovals);
@@ -165,13 +201,13 @@ inline size_t body_bytes(Type t){
     case Type::VoteText:return sizeof(drvote::Text);
     case Type::VotePick:return sizeof(drvote::Pick);
     case Type::RoadPause:case Type::ReturnLobby:case Type::LivingSeats:return 1;
-    case Type::Recovery:case Type::StatGain:return 5;
+    case Type::Recovery:return 5;case Type::StatGain:return RewardHeader+5;
     case Type::VoteRoll:return sizeof(drvote::Roll);
     case Type::VoteClose:return 4;
     case Type::CrewEntry:return sizeof(drmission::CrewEntry);
     case Type::LobbyRules:return sizeof(drvote::Rules);
     case Type::VoteMarks:return sizeof(drvote::Marks);
-    case Type::Pick:case Type::Collect:return sizeof(Character);case Type::SeatUpdate:return SeatBytes;case Type::Activity:return 1;case Type::Award:return 2;case Type::Ping:case Type::Pong:return 8;default:return FingerprintBytes;}
+    case Type::Pick:return sizeof(Character);case Type::Collect:return RewardHeader+sizeof(Character);case Type::SeatUpdate:return SeatBytes;case Type::Activity:return 1;case Type::Award:return RewardHeader+2;case Type::Ping:case Type::Pong:return 8;default:return FingerprintBytes;}
 }
 // Newest-wins state that may be lost: host->guest PlayerMotion and ActorMotion, guest->host MissionInput.
 // Each travels only in its own direction (Session::accept_unreliable) and never on the reliable lane.

@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 83 | Guest progression
+
+Award, Collect and StatGain carry the host run and monotonically increasing grant number. A guest keeps the ledger through a held reconnect, suppresses replay, bounds gains and validates characters. Set ReceiveRewards=0 under [Progress] in config/multiplayer.ini to decline persistent host grants and shop imports. An active session does not independently prove the player earned a reward. Verify natural rewards, reconnect and full application restart before release. Rolling back a saved game does not restore this in-memory ledger.
+
 ## Update transaction
 
 Only stable numeric tags and the production repository asset are accepted. The updater verifies digest, exact file set and size, version and helper and overlay hashes. It shares the launcher lock, preserves a backup, rolls back copy and setup errors and refuses busy or interrupted installs. Setup no longer terminates another launcher to steal its lock. Synthetic tests passed clean and polluted ZIPs, collision, read-only, mid-copy rollback, setup rollback and success. A power loss leaves a pending marker and a backup for manual recovery. Direct-install rollback, independently signed provenance, interrupted writes and offline installation still need qualification.

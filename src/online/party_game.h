@@ -259,7 +259,7 @@ static void received_award(unsigned key,unsigned amount){
     char cmd[72];snprintf(cmd,sizeof(cmd),"%u %u dr-party-award",key,amount);eval_local(cmd);
 }
 static void earned(int key,int amount){
-    if(!hosting||!party_active||key<0||key>=128||amount<1||amount>99)return;
+    if(!hosting||!party_active||key<0||key>60||amount<1||amount>99)return;
     uint8_t body[]={uint8_t(key),uint8_t(amount)};broadcast(Type::Award,body,2);
 }
 extern "C" void *dr_make_invite_callback();

@@ -245,7 +245,19 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==82);
+        CHECK(Version==83);
+        {
+            RewardLedger g{};uint8_t id[8]{};wr32(id,5);wr32(id+4,1);
+            CHECK(!g.take(4,id)&&g.take(5,id)&&!g.take(5,id));
+            wr32(id+4,2);CHECK(g.take(5,id));
+            CHECK(g.award(1,2)&&!g.award(1,2)&&!g.award(61,2)&&!g.award(0,100));
+            CHECK(g.stat(64,1)&&!g.stat(64,1)&&!g.stat(114,1));
+            CHECK(g.stat(10,1)&&!g.stat(10,1)&&!g.stat(11,2));
+            CHECK(g.stat(34,300)&&!g.stat(34,299)&&!g.stat(34,1000001));
+            CHECK(g.stat(2,9999)&&!g.stat(2,2));
+            wr32(id,6);wr32(id+4,1);CHECK(g.take(6,id)&&g.stat(64,1));
+            wr32(id,5);CHECK(!g.take(5,id));
+        }
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -3432,10 +3444,12 @@ int main(int argc,char **argv){
         write_seat(wire,i+1,slot);CHECK(deliver(host,guest,Type::SeatUpdate,wire,sizeof(wire)));
         CHECK(read_seat(p.body,copy));CHECK(copy.id==slot.id);CHECK(!strcmp(copy.character.name,"Buddy"));
         CHECK(!deliver(guest,host,Type::SeatUpdate,wire,sizeof(wire)));guest.tx--;
-        uint8_t award[2]={1,2};CHECK(!deliver(guest,host,Type::Award,award,2));guest.tx--;
-        CHECK(deliver(host,guest,Type::Award,award,2));
-        CHECK(!deliver(guest,host,Type::Collect,&pick,sizeof(pick)));guest.tx--;
-        CHECK(deliver(host,guest,Type::Collect,&pick,sizeof(pick)));
+        uint8_t award[10]={1,0,0,0,1,0,0,0,1,2};CHECK(!deliver(guest,host,Type::Award,award,sizeof(award)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Award,award,sizeof(award)));
+        uint8_t collection[RewardHeader+sizeof(pick)]{1,0,0,0,2};
+        memcpy(collection+RewardHeader,&pick,sizeof(pick));
+        CHECK(!deliver(guest,host,Type::Collect,collection,sizeof(collection)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Collect,collection,sizeof(collection)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
         // Only the host starts or clears the countdown.
@@ -3659,7 +3673,7 @@ int main(int argc,char **argv){
         Type type=Type(1+t%10);size_t bytes=body_bytes(type);
         n=encode(buf,type,1,seed,body,bytes);CHECK(n!=0);CHECK(decode(buf,n,p));
         if(type==Type::Pick||type==Type::Collect){
-            Character fuzz{};memcpy(&fuzz,p.body,sizeof(fuzz));
+            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Collect?RewardHeader:0),sizeof(fuzz));
             if(!valid_character(fuzz))semantic_rejections++;
         }else if(type==Type::SeatUpdate){
             Seat fuzz{};if(!read_seat(p.body,fuzz))semantic_rejections++;

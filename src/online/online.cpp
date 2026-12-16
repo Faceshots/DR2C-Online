@@ -364,7 +364,9 @@ static unsigned waiting_seats;
 static int remote_wait=120,hold_limit=120;
 static bool host_missing,authority_lost,session_abandoned,skip_wait;
 static unsigned present_guests;
-static uint32_t run_serial,remote_run;
+static uint32_t run_serial,remote_run,reward_sequence;
+static drnet::RewardLedger rewards;
+static bool rewards_allowed();
 static bool run_announced,verify_returning_run;
 static void end_hold();
 static void hold_peer(int seat);
@@ -403,7 +405,7 @@ static void close_connection(Peer &peer,const char *why,int reason=1001){
     peer=Peer{};
 }
 static void leave(bool explicit_leave=false){
-    end_hold();host_missing=authority_lost=session_abandoned=false;present_guests=0;remote_run=0;run_announced=verify_returning_run=false;remote_wait=120;remote_generation=0;
+    end_hold();host_missing=authority_lost=session_abandoned=false;present_guests=0;remote_run=0;rewards={};reward_sequence=0;run_announced=verify_returning_run=false;remote_wait=120;remote_generation=0;
     clear_preview();reset_run_navigation();reset_road_scenery();removed_guests.clear();
     vote_reset();
     mission_reset();
@@ -477,6 +479,13 @@ static void flush(HSteamNetConnection conn,uint64_t now_us){
 static bool send_packet(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.tx==UINT32_MAX)return false;
+    uint8_t envelope[drnet::RewardHeader+sizeof(drnet::Character)];
+    if(drnet::reward_type(type)){
+        if(!hosting||!body||size+drnet::RewardHeader!=drnet::body_bytes(type))return false;
+        if(!party_active||!run_announced||!run_serial||reward_sequence==UINT32_MAX)return true;
+        drnet::wr32(envelope,run_serial);drnet::wr32(envelope+4,++reward_sequence);
+        memcpy(envelope+drnet::RewardHeader,body,size);body=envelope;size+=drnet::RewardHeader;
+    }
     uint8_t data[drnet::MaxPacketBytes];size_t n=drnet::encode(data,type,session.tx+1,session.nonce,body,size);
     if(!n)return false;
     bool sent=false;
@@ -825,6 +834,13 @@ static void poll_messages(Peer &peer,uint64_t now){
                 message->Release();close_connection(peer,"Recovery wait ended",1004);continue;
             }
             last_message=now;
+            if(drnet::reward_type(packet.type)){
+                if(hosting||!game_mode||!party_active||(!guest_on_road&&!(town_session&&packet.type==Type::Award))||!rewards.take(remote_run,packet.body)||
+                   !rewards_allowed()){
+                    message->Release();continue;
+                }
+                packet.body+=drnet::RewardHeader;packet.size-=drnet::RewardHeader;
+            }
             if(packet.type==Type::Challenge&&invite_code::joining[0]){
                 uint8_t proof[32]{};
                 valid=invite_code::proof(invite_code::joining,host_id,self_id,session.nonce,proof)&&send_packet(peer,Type::CodeHello,proof,sizeof(proof));
@@ -876,7 +892,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                         if(!seat.character.name[0])send_packet(peer,Type::Pick,&guest_draft,sizeof(guest_draft));
                         guest_draft={};}}}
             }else if(packet.type==Type::Collect){
-                drnet::Character c{};memcpy(&c,packet.body,sizeof(c));valid=engine_valid(c)&&c.rare&&c.special&&c.name[0];
+                drnet::Character c{};memcpy(&c,packet.body,sizeof(c));valid=drnet::valid_character(c)&&engine_valid(c)&&c.rare&&c.special&&c.name[0];
                 if(valid&&party_active)valid=receive_rare(c);
             }else if(packet.type==Type::Activity){valid=receive_activity(packet.body[0]);}
             else if(packet.type==Type::RoadPause)valid=receive_road_pause(packet.body[0]);
@@ -884,7 +900,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::RoadScenery)valid=receive_road_scenery(packet);
             else if(packet.type==Type::ReturnLobby)valid=receive_return(packet.body[0]);
             else if(packet.type==Type::Award){valid=packet.body[0]<=60&&packet.body[1]>0&&packet.body[1]<=99;
-                if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}
+                if(valid&&party_active&&rewards.award(packet.body[0],packet.body[1]))received_award(packet.body[0],packet.body[1]);}
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
