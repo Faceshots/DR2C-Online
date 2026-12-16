@@ -3978,6 +3978,7 @@ struct TileLightWindow {
     float camera_x=0,camera_y=0;
     const drlight::RoomTint* tint=nullptr;
     TileColours cells[Rows*Columns]{};
+    drlight::Corners prop_lights[Rows*Columns]{};
     void point_colour(int x,int y,float out[3])const{
         const auto* cell=get(x,y);
         if(!cell){out[0]=out[1]=out[2]=1;return;}
@@ -4006,6 +4007,35 @@ struct TileLightWindow {
     }
 };
 static TileLightWindow tile_lights;
+// The local sprite batch returns four vertices. Only RGB is replaced.
+// Preserve the native placement, UVs, alpha and the previous unlit fallback.
+static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees=0.f){
+    const auto &grid=tile_lights;
+    if(!grid.width||!grid.height||!grid.tint||!grid.tint->size){
+        draw_sprite_placed(id,flip);return;
+    }
+    if(id<=0||id>=sprites())return;
+    auto sprite=*(uint8_t**)0x86ca3c+32*id;
+    if(!*(void**)(sprite+0x1c))return;
+    auto quad=FN(0x47a720,uint8_t*,void*,int,int)(sprite,flip,0);
+    if(!quad)return;
+    const int width=*(int16_t*)(sprite+4),height=*(int16_t*)(sprite+6);
+    if(width<=0||height<=0||width>4096||height>4096)return;
+    const float radians=degrees*.01745329252f;
+    const float cs=std::cos(radians),sn=std::sin(radians);
+    for(unsigned i=0;i<4;++i){
+        const auto p=drlight::prop_corner(width,height,flip!=0,i,cs,sn);
+        const float x=at.x+p.x,y=at.y+p.y;
+        float rgb[3];
+        drlight::ambient_rgb_ex(*grid.tint,x-grid.camera_x,y-grid.camera_y,true,0,0,rgb);
+        const int col=int(std::floor(x/16.f)),row=int(std::floor(y/16.f));
+        const auto *cell=grid.get(col,row);
+        for(int c=0;c<3;++c){
+            if(cell)rgb[c]+=drlight::corner_light(grid.prop_lights[cell-grid.cells],c,x/16.f-col,y/16.f-row);
+            quad[i*32+16+c]=uint8_t(255.f*std::clamp(rgb[c],0.f,1.f));
+        }
+    }
+}
 // The light inputs of the shown room's sign tiles inside the lit window: the sign boxes rerun the native shader
 // with their own width (_shop_sign_action).
 struct SignLight { int x=0,y=0; drlight::Corners dynamic{},fixed{}; };
@@ -4097,13 +4127,18 @@ static void prepare_tile_lighting(const Frame& h,const TerrainRoom &room,bool re
             for(unsigned i=0;i<4;++i)memcpy(result.wet[i],quad+32*i+16,3);
             result.has_wet=true;
         }
+        auto &corners=tile_lights.prop_lights[iy*tile_lights.width+ix];
         if(!fixed&&!moving&&(!list||!sources.count)){
+            corners={};
             std::fill_n(result.added,3,0.f);
             continue;
         }
         for(unsigned c=0;c<3;++c){
             float sum=0;
-            for(int i=0;i<4;++i)sum+=dynamic.rgb[i][c]+(fixed?fixed->rgb[i][c]:0.f);
+            for(int i=0;i<4;++i){
+                corners.rgb[i][c]=dynamic.rgb[i][c]+(fixed?fixed->rgb[i][c]:0.f);
+                sum+=corners.rgb[i][c];
+            }
             result.added[c]=sum*.25f;
         }
     }
@@ -5880,10 +5915,10 @@ static void render(){
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
-                    if(base>0&&a.visual>=base)draw_sprite_placed(base+(a.visual-base)/6*6+4+(wheel-1),a.facing);
+                    if(base>0&&a.visual>=base)draw_lit_prop(base+(a.visual-base)/6*6+4+(wheel-1),a.facing,xy,shake.turn);
                     const float s2=car_speed(a)*car_speed(a);
                     FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
-                    draw_sprite_placed(a.visual,a.facing);continue;
+                    draw_lit_prop(a.visual,a.facing,xy,shake.turn);continue;
                 }
                 if(a.pose&LyingWeapon){
                     // _item_draw's floor weapon (0x46ebd0): turned, moved by the sprite's +0x16, then plotted
@@ -5927,7 +5962,7 @@ static void render(){
                     }
                 }else{
                     if(animlog::enabled()&&!preview)animlog::item(animlog::open(save_dir),now_us,s.header.epoch,a.room,a.id,a.generation,a.visual);
-                    draw_sprite_placed(a.visual,a.facing);
+                    draw_lit_prop(a.visual,a.facing,xy,float(a.item_turn)*360.f/256.f);
                 }
                 continue;
             }

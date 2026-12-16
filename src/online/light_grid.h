@@ -26,6 +26,18 @@ struct ReplayWindow {
     }
 };
 struct Corners {float rgb[4][3]{};};
+// _thing_shaded_sprite_plot samples the four corners about the world
+// anchor, independently of sprite placement offsets and vertical lift.
+struct PropPoint {float x,y;};
+inline PropPoint prop_corner(int w,int h,bool flip,unsigned i,float cosine,float sine){
+    const float u=((i>=2)!=flip?1.f:-1.f)*.5f*w;
+    const float v=(i&1?1.f:-1.f)*.5f*h;
+    return {u*cosine+v*sine,v*cosine-u*sine};
+}
+inline float corner_light(const Corners &light,int c,float u,float v){
+    const auto &r=light.rgb;
+    return (1-u)*((1-v)*r[0][c]+v*r[1][c])+u*((1-v)*r[2][c]+v*r[3][c]);
+}
 inline bool valid(const Corners &light){
     for(const auto &corner:light.rgb)for(float v:corner)if(!(v>=0.f && v<=4096.f))return false;
     return true;

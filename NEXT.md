@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Corner lighting for guest props
+
+The native prop plotter shades four different corners using the sprite dimensions, facing, rotation, world anchor and the local light grid. The replica used one ambient sample at the centre. Guest cars, their wheels and ordinary props now use four samples with interpolated static and dynamic light from the received room. No new network data. This does not change wall art, the viewing player's own camera or effects with special colour rules.
+
+60,714 checks and both hostile packet sets passed. The three dry, wet and dry Rest Stop samples match the placement of the car and building. The four-seat missing passenger test at 300 ms RTT with 5 percent loss and 30 ms jitter kept the ballot, P2's vote, and all other votes across the P2 reconnect. Host held for 5766 ms including the five-second countdown. P2 matched 38 actors after the vote. All 20 road labels, two stop snapshots and eight slots agreed. Only the intended disconnect was logged. The sewer test reached the ladder too late to measure the spectator in its next room. Recheck that separately. The rain streaks remained too bright on the guest.
+
 ## P84 | Shared car view and four-client pilot
 
 The owner cleared isolated four-client tests. Stable publication remains on hold. The first 180 s A1 trial at 0206b4f admitted all four (fourth boot +39516 ms). All ten stop states and 40 inventory rows matched on all four copies. All 55 paired supply labels agreed. One host publication was not drawn by any guest. No critical markers. This is one trial only and does not resolve the historical startup faults.

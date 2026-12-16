@@ -690,6 +690,21 @@ int main(int argc,char **argv){
         tint.tile_near[0]=1;tint.tile_far[1]=1;tint.actor_near[2]=.5f;
         CHECK(drlight::valid(tint));
         float rgb[3]{};
+        {
+            drlight::Corners lit{};
+            for(unsigned i=0;i<4;i++){
+                lit.rgb[i][0]=float(i);
+                auto p=drlight::prop_corner(64,32,false,i,1,0);
+                auto mirror=drlight::prop_corner(64,32,true,i,1,0);
+                auto turned=drlight::prop_corner(64,32,false,i,0,1);
+                CHECK(p.x==(i<2?-32:32)&&p.y==((i&1)?16:-16));
+                CHECK(mirror.x==-p.x&&mirror.y==p.y);
+                CHECK(turned.x==p.y&&turned.y==-p.x);
+                CHECK(drlight::corner_light(lit,0,i/2,i%2)==i);
+            }
+            CHECK(drlight::corner_light(lit,0,.5f,.5f)==1.5f);
+            CHECK(drlight::corner_light(lit,1,.5f,.5f)==0);
+        }
         drlight::ambient_rgb(tint,0,0,false,rgb);CHECK(rgb[0]==1&&rgb[1]==0);
         drlight::ambient_rgb(tint,10,0,false,rgb);CHECK(std::abs(rgb[0]-1.f/6)<.00001f&&std::abs(rgb[1]-1.f/6)<.00001f);
         drlight::ambient_rgb(tint,0,0,true,rgb);CHECK(rgb[2]==.5f);
