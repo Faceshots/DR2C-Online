@@ -6,7 +6,7 @@ Continue two-, three- and four-player testing. Investigate the historical compil
 
 On a normal launch the launcher checks fresh log data every five seconds and at process exit, including errors before the DLL binds. Check OnlineDiagnostics under the affected profile's DR2C save directory. Look for an unfinished reload, missing required word, empty tables, native errors, exit code and file hashes. An abnormal exit alone does not establish a script fault. Compare against the preserved local evidence. Never post raw logs or profiles. Exercise the recorder with tests/script_incidents.ps1 on Windows PowerShell.
 
-A 42-second muted four-client fake Steam check with 25 ms simulated delay reached the trader camp on all four seats without critical markers. The lower EXIT sign and click target moved down three scene pixels. Next run the P4 admission and reconnect repeats, then contested trunk and roster actions. This short check does not qualify those cases.
+A 42-second muted four-client fake Steam check with 25 ms simulated delay reached the trader camp on all four seats without critical markers. The lower EXIT sign and click target moved down three scene pixels. Next run the P4 admission and reconnect repeats, then contested trunk and roster actions. This short check does not qualify those cases. An isolated deliberate boot rejection verified the live incident report. The previous and new production title runs both passed without recording an incident.
 
 ## P85 | Guest rendering, effect timing and profile defaults
 
@@ -292,13 +292,13 @@ A delayed C3 start had 30 commands outstanding on native input tick 12. Removing
 
 On a diagonal approach, allow a delayed host anchor outside the tile when the local survivor is aligned and both samples support the same approach within 24 lateral pixels. Preserve the shorter preview range, ordinary host traversal and current protocol. Ignore a zero-frame replica in the bench room marker during ballot recovery.
 
-Use local qualification data per build. Recheck different room layouts and crowd contact. The four-seat loader investigation is still open. Do not distribute these review builds.
+Use local qualification data per build. Recheck different room layouts and crowd contact. Investigate a new loader error if it recurs. Do not distribute these review builds.
 
 ## Protocol 78 guest door previews, local review only
 
 C3 observed one switch with no P2 at the last death and two other wrong destinations on long diagonal approaches. Retire previews when the authoritative living mask reaches zero. Keep the existing spectator transition with a living teammate. Defer extended diagonal camera switches over 250 ms RTT until within ten pixels and aligned with the door. Input intent and host authority remain unchanged. This can make some high-latency approaches wait for the host. The test build traces candidate geometry.
 
-Keep C3 under review. A real death during an active lease, wrong-door choices in crowds, garage spare seating and the historical script loader remain separate checks. No change to the protocol or released build.
+Keep C3 under review. A real death during an active lease, wrong-door choices in crowds, and garage spare seating remain separate checks. No change to the protocol or released build.
 
 ## Protocol 78 held presses, local review only
 
@@ -475,7 +475,7 @@ Both peers must use the same build. The branch name still ends in p73. This chec
 
 ### Protocol 74 guest playback and crash checks
 
-- In the local fake-Steam QA build, use `tests/two_copies.ps1 -FailOnCrash` with a disposable root. In addition to premature exits and missing logs it checks native error panels and access faults that return to the pump. `DRTC_TEST_CONFIRM_JOIN=1` on guests forces the unlock confirmation path. An intermittent host RISKY CODE panel appeared during four-player admission in run 38. It did not recur on repeated joins. A separate scripted end-mission command led to a fault in the native diagnostic routine in run 40. Avoid treating a live window or a forced mission end as proof of success. Reproduce the lobby failure with native diagnostics before release.
+- In the local fake-Steam QA build, use `tests/two_copies.ps1 -FailOnCrash` with a disposable root. In addition to premature exits and missing logs it checks native error panels and access faults that return to the pump. `DRTC_TEST_CONFIRM_JOIN=1` on guests forces the unlock confirmation path. An intermittent host RISKY CODE panel appeared during four-player admission in run 38. It did not recur on repeated joins. A separate scripted end-mission command led to a fault in the native diagnostic routine in run 40. Avoid treating a live window or a forced mission end as proof of success. If the lobby failure recurs, preserve the diagnostics and use the first error to guide the fix.
 - Road rain now uses a bounded guest-only pool. The passenger HUD can use active team slots when gauge widgets are present without the known portrait handler. Gameplay skips the title car's extra horizontal translation. Run 46 verified a car-menu exit after scripted placement, two portraits, matched horizontal framing and a 1.1 s recovery into the same ballot. Forced rain went only to the guest. Scrolling, bounce and text positions can differ.
 - One delay per render grows by at most a quarter of elapsed time. High RTT trims the FX buffer by up to 9 ms. In runs 43 and 44 (four-player crowd and two-player Rest Stop, 80 ms lag, 30 ms jitter, 12% loss per direction), 181 raw delay reversals became zero. All 66 logged door crossings confirmed. None of 412,367 matched FX draws exceeded 200 ms. 39 direct melee and projectile calls had no detected duplicate HP loss. Run 47 had two tracked chairs land within 0.18 px.
 - In new QA traces the first `z-phase` value after actor ID uses the raw delay on the current attack timeline. The second is displayed. Older captures compared attack arrival estimates. Within one tick on host-active samples, 16,191/19,143 became 16,315/19,143. Exact matches were 6,616/19,143. Next investigate a validated host attack start tick and serial per actor instead of inferring timing from scene receipt. No protocol change here. Still need real two-PC gameplay and audio, end-to-end completion and confirmation of the intermittent crash cause.
