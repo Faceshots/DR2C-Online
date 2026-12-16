@@ -71,7 +71,13 @@ static DWORD WINAPI check_now(void *){
     if(!json_string(json,"tag_name",nullptr,tag,sizeof(tag))||!asset||
        !json_string(json,"browser_download_url",asset,link,sizeof(link))||!json_string(json,"digest",asset,digest,sizeof(digest))){
         log_line("Update check: the newest release isn't complete yet (no Online-Mod.zip or checksum); try again in a minute.");return 0;}
-    if(strncmp(digest,"sha256:",7)||strlen(digest)!=71||strncmp(link,"https://",8)&&!(api&&*api)){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
+    char expected[512];
+    snprintf(expected,sizeof(expected),"https://github.com/SicksSens3/death-road-together/releases/download/%s/Online-Mod.zip",tag);
+    unsigned x=0,y=0,z=0;char tail=0;const char *digits=tag+(tag[0]=='v');
+    if(strlen(digits)>23||strspn(digits,"0123456789.")!=strlen(digits)||
+       sscanf(digits,"%7u.%7u.%7u%c",&x,&y,&z,&tail)!=3||
+       strncmp(digest,"sha256:",7)||strlen(digest)!=71||strspn(digest+7,"0123456789abcdef")!=64||
+       (strcmp(link,expected)&&!(api&&*api))){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
     if(compare(tag,installed)<=0){InterlockedExchange(&last_outcome,1);char t[128];snprintf(t,sizeof(t),"Update check: up to date (installed %s, newest %s).",installed,tag);log_line(t);return 0;}
     AcquireSRWLockExclusive(&lock);
     snprintf(latest,sizeof(latest),"%s",tag);snprintf(zip_url,sizeof(zip_url),"%s",link);snprintf(sha256,sizeof(sha256),"%s",digest+7);
@@ -112,7 +118,7 @@ static void clicked(){
        !CreateProcessA(ps,command,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,full,&si,&pi)){set_status("Could not start the updater.");return;}
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
     AcquireSRWLockExclusive(&lock);started_script=true;ReleaseSRWLockExclusive(&lock);
-    log_line("Updater started; it installs when the game closes.");log_line(command);
+    log_line("Updater started. Installation begins when the game closes.");
     set_status("The update installs when you quit. The game restarts by itself.");
     // the game's own quit: SDL_QUIT, which shows its QUIT? prompt
     if(auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent")){uint8_t e[56]{};uint32_t type=0x100;memcpy(e,&type,4);push(e);}

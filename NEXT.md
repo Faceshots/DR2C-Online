@@ -1,5 +1,9 @@
 # Where we left off
 
+## Update transaction
+
+Only stable numeric tags and the production repository asset are accepted. The updater verifies digest, exact file set and size, version and helper and overlay hashes. It shares the launcher lock, preserves a backup, rolls back copy and setup errors and refuses busy or interrupted installs. Setup no longer terminates another launcher to steal its lock. Synthetic tests passed clean and polluted ZIPs, collision, read-only, mid-copy rollback, setup rollback and success. A power loss leaves a pending marker and a backup for manual recovery. Direct-install rollback, independently signed provenance, interrupted writes and offline installation still need qualification.
+
 ## Production controls
 
 The shipping DLL and probe now use an environment allowlist. The build rejects test, fake-network, automation and update override markers. The dedicated test build retains them. The real Steam probe no longer offers simulated traffic. Both production targets passed marker checks. Verify pinned local launcher smoke scripts separately. No real Steam or local installation tests.
