@@ -104,7 +104,7 @@ struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
 // event scripts set it (cyoa-set-char-icon / cyoa-set-image-icon): a character (kind 1: its look; kind 2: a pet or
 // other drawn body, bank 1-2 and body), or an event card (kind 3: a sprite of the installed content, tinted).
 enum IconKind:uint8_t {NoIcon,CharacterIcon,PetIcon,CardIcon};
-struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;};
+struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;uint8_t crew_id=0;};
 #pragma pack(pop)
 // Disposable display cache only. A restored ballot still has to pass every
 // wire check. The host sends the remaining seconds, which may have decreased.
@@ -122,7 +122,7 @@ struct HeldPanel {
     }
 };
 inline bool valid_icon(const Icon &i,unsigned sprite_count){
-    if(!i.id||i.kind>CardIcon)return false;
+    if(!i.id||i.kind>CardIcon||bool(i.crew_id)!=(i.kind==CharacterIcon||i.kind==PetIcon))return false;
     if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);
     if(i.kind==PetIcon)return i.upper>=1&&i.upper<=drnet::MaxPetBank&&!i.image;
     if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;

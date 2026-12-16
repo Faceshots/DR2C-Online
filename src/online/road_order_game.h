@@ -20,7 +20,7 @@ static bool road_card(uint8_t *b){
     auto fn=*(uintptr_t*)(b+0xe4);
     if(fn==0x4b1bb0||fn==0x4b1f20)return true;
     float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
-    if(fn<0x1000000||*(float*)(b+20)<.8f*h||*(float*)(b+32)<.105f*w||
+    if(fn<0xab0000||*(float*)(b+20)<.8f*h||*(float*)(b+32)<.105f*w||
        *(float*)(b+32)>.22f*w||*(float*)(b+36)<.045f*h||*(float*)(b+36)>.19f*h)return false;
     int id=*(int*)(b+4);
     for(int k=0;k<8;k++)if(id&&view.team.id[k]==id)return true;
@@ -253,6 +253,7 @@ static void draw(){
         auto look=mission::crew_look(e);
         rectangle(x-.077f*w-s,y-.045f*h-s,.154f*w+2*s,.09f*h+2*s,.42f,.42f,.45f,1);
         title_run::header_gradient(x-.077f*w,y-.045f*h,.154f*w,.09f*h);
+        if(e.owner)shared_drag::pip(e.owner-1,x-.077f*w+2*s,y+.045f*h-6*s,s);
         if(!e.pet&&engine_valid(look))draw_head(look,0,x,y-4*s,s*.72f);
         char name[16];portable_text(name,sizeof(name),look.name);
         eventvote::settle_text(name,x,y+6*s,s*.82f,1,1,1);
@@ -303,7 +304,7 @@ static bool bench(){
     expanded=true;
     bool race=!strcmp(mode,"roster-race");
     if(step==0&&ms>=1100){
-        if(!hosting||race)begin(race?0:1,2394,1781);
+        if((!hosting&&me()==1)||race)begin(race?0:1,2394,1781);
         trace();step++;
     }
     if(step==1&&hand.token){

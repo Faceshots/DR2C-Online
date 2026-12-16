@@ -519,6 +519,7 @@ static void guest_road_hud(){
         mission::set_position(x,portrait_y,native);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
         FN(0x4b1bb0,int,void*,int)(portrait,7);
+        if(e.owner)shared_drag::pip(e.owner-1,x-w*.078125f+2*native,portrait_y+w*.025f-6*native,native);
         memcpy((void*)0x4d10c0,keep,sizeof(keep));
     }
     memcpy(ch,original,sizeof(original));
@@ -756,6 +757,7 @@ static void guest_rain(int bush_y){
 #include "title_run.h"
 #include "shared_drag_draw.h"
 #include "road_order_game.h"
+#include "owner_mark.h"
 static void __cdecl title_scenery(){
     // A safe trader opens a native event panel over the guest's mission.
     // The title road is still resident, but is not this panel's backdrop.
@@ -889,7 +891,7 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
-    if(state()==int(State)){shared_drag::draw();road_order::draw();}
+    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();}
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);

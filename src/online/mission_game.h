@@ -9,6 +9,7 @@
 #include "resident_room_study.h"
 #include "anim_log.h"
 #include "guest_anim.h"
+namespace shared_drag {static void pip(int,float,float,float);}
 namespace mission {
 using namespace drmission;
 static bool installed,active;
@@ -4481,6 +4482,10 @@ static void spectator_hud(bool paused){
     const float w=FN(0x404e00,float,void)();
     const float native=*(float*)0x4d14ac,ui=native*text_size::scales[text_size::level];
     const float row=drlocal::spectator_row(native,ui,ping_enabled&&lobby_id);
+    int watch=hosting?watched_survivor(0):int(replica.shown.header.seat);
+    for(auto &e:crew)if(e.fielded&&e.owner&&watch>=0&&watch<4&&e.owner==watch+1){
+        shared_drag::pip(watch,w*.5f-38.f*ui,row-2.f*ui,native);break;
+    }
     set_position(w*.5f-30.f*ui,row,native);
     FN(0x474b80,void,const char*,int)("SPECTATING",0);
     if(paused){

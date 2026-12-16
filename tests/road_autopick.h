@@ -47,7 +47,7 @@ static void tick(){
         return;
     }
     if(!route.equipment(state(),parent) || !qa_title_button("Equip"))return;
-    if(auto test=getenv("DRTC_TEST_SHARED_DRAG");test&&!strcmp(test,"trunk")&&getenv("DRTC_FAKE_STEAM")){
+    if(auto test=getenv("DRTC_TEST_SHARED_DRAG");test&&(!strcmp(test,"trunk")||!strcmp(test,"roster-colors"))&&getenv("DRTC_FAKE_STEAM")){
         static uint64_t entered=GetTickCount64();
         if(GetTickCount64()-entered<7400)return;
     }

@@ -247,8 +247,21 @@ static void test(){
     if(!mode||!strcmp(mode,"base")||!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_CLIPBOARD_FILE"))return;
     static uint64_t start,ready;static int step;
     auto now=GetTickCount64();
-    if((!strcmp(mode,"gear")||!strcmp(mode,"race"))&&panel::view.deployed&&!panel::opened&&!vote_showing()&&!ready){
+    const bool colors=!strcmp(mode,"roster-colors");
+    if((colors||!strcmp(mode,"gear")||!strcmp(mode,"race"))&&panel::view.deployed&&!panel::opened&&!vote_showing()&&!ready){
         ready=now;
+    }
+    if(colors){
+        if(!ready||now-ready<2200)return;
+        if(!step&&!panel::opened){
+            panel::open_menu(0x4b4640);
+            if(panel::opened)step++;
+        }
+        if(panel::opened&&state()==0x4d14ec){
+            if(step==1&&now-ready>4700){FN(0x478f10,void,int)(1);step++;}
+            if(step==2&&now-ready>7200){FN(0x478f10,void,int)(2);step++;}
+        }
+        return;
     }
     if(ready&&now-ready>700&&step==0&&!panel::opened){
         panel::open_menu(0x4b4640);

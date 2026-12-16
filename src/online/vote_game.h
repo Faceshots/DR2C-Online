@@ -397,6 +397,7 @@ static Icon read_icon(uint32_t id,uintptr_t handler,int value){
             if(look.name[0]&&engine_valid(look)&&drnet::valid_character(look)){i.kind=CharacterIcon;i.look=look;}
         }
     }
+    if(i.kind==CharacterIcon||i.kind==PetIcon)i.crew_id=uint8_t(value);
     return i;
 }
 // The guest shows the host's picture with the game's own setters, so the game draws it as it does its own events.

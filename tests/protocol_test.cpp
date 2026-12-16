@@ -245,7 +245,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==80);
+        CHECK(Version==81);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -4652,13 +4652,13 @@ int main(int argc,char **argv){
         {   // The event's picture: a card in the installed sprites, a pet body in banks 1-3, or a valid character.
             Icon i{5,NoIcon,0,0,{0,0,0},0,0,{}};CHECK(valid_icon(i,100));
             i.id=0;CHECK(!valid_icon(i,100));i.id=5;i.image=3;CHECK(!valid_icon(i,100));
-            i.kind=CardIcon;CHECK(valid_icon(i,100));i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
+            i.kind=CardIcon;CHECK(valid_icon(i,100));i.crew_id=1;CHECK(!valid_icon(i,100));i.crew_id=0;i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
             i.image=3;i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
             i.kind=4;CHECK(!valid_icon(i,100));
-            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(valid_icon(i,100));i.upper=3;CHECK(valid_icon(i,100));i.upper=4;CHECK(!valid_icon(i,100));
+            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(!valid_icon(i,100));i.crew_id=255;CHECK(valid_icon(i,100));i.upper=3;CHECK(valid_icon(i,100));i.upper=4;CHECK(!valid_icon(i,100));
             i.upper=0;CHECK(!valid_icon(i,100));i.upper=1;i.image=2;CHECK(!valid_icon(i,100));
             i={5,CharacterIcon,0,0,{0,0,0},0,0,{}};CHECK(!valid_icon(i,100));
-            strcpy(i.look.name,"Buddy");CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
+            strcpy(i.look.name,"Buddy");CHECK(!valid_icon(i,100));i.crew_id=1;CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
             i.look.name[0]=34;CHECK(!valid_icon(i,100));
         }
         r.id=4;CHECK(!valid_roll(r,o,marks));r.id=5;

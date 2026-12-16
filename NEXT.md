@@ -1,5 +1,9 @@
 # Where we left off
 
+## Protocol 81 | Player colours
+
+Native portrait cards and projected ballot icons resolve a single crew id before drawing the ring-colour pip. Unknown owners and AI are left blank. The three-seat muted roster-colors run reordered 1/2/3 to 2/1/3. All three replicas kept their owners and distinct loadouts at deployment. Comparison sheets cover the roster, an event, Equip, Loot, Status and Gear. The guest Equip grid has no native portrait row. Text-only menus cannot infer an owner from names. Passenger, recruit, missing-person, end summary, spectator, AI and controller coverage remains open. No four-player qualification.
+
 ## Protocol 80 | Road order on a separate local branch
 
 The vehicle feature wraps the stock driving and road-pause portrait handlers. Its local drag path has no network reservation. The old online ROAD ROSTER page was a text projection refreshed on crew changes. The host published CrewEntry by team position, with ownership resolved by character ID.
