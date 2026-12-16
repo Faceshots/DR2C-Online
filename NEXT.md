@@ -1,5 +1,11 @@
 # Where we left off
 
+## P84 | Initial guest car action
+
+While the survivor stays in the arrival car, preserve the initial LET'S BOOGIE option in the guest menu after the drive-in animation ends. Only the guest interaction hint changes. Actual motion, camera, boarding, departure gates and Protocol 84 are unchanged. A later boarding starts with the ordinary driving options.
+
+The road bench passed 60,512 checks, 100,000 malformed packets and 20,000 structured hostile payloads. A two-seat passive Rest Stop arrival now showed LET'S BOOGIE for both players at three samples. In an active test P2 chose that first option. P1 observed one P2 exit, then one re-entry 500 ms later. Both views went from 2/2 to 1/2 and back. Only P2's menu changed to FLOOR IT. Two later automated taps reached the host as car-go. They did not commit a departure. Guest occupancy text was white in both states. Check native label colours next. No real Steam or four-seat test.
+
 ## P84 | Stay, roll-off and garage vehicle controls
 
 The isolated road bench has stay, split and spare settings for DRTC_TEST_EXIT_CHOICES. Use matching settings on two fake Steam seats with the garage route. After a Stay result the host supplies P2 movement through normal movement and collision checks, so this does not measure client input latency. DRTC_TEST_ROUTE_VITALITY=1 protects the living pair during the first mission only. Do not schedule mission-local words after the road transition. The preserved split-a diagnostic identified the expired test word qa-topup. This does not explain the older startup incidents.

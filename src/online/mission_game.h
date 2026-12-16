@@ -444,6 +444,7 @@ static void capture_car_wheels(){
     host_wheels.record(*(const uint32_t*)0x7cba40,car_wheel_frame(*(const float*)(car+0x38),*(const int*)(car+0x228)));
 }
 static bool car_menu_ready(const uint8_t *car){float vx;memcpy(&vx,car+0x38,4);return std::isfinite(vx)&&std::fabs(vx)<=1.f;}
+static ArrivalMenu arrival_menus[4];
 static uint8_t car_pose(uint8_t *t){
     const unsigned v=field(t,0x54);if(!v)return 0;
     if(v<=Capacity){mission_car=uint16_t(v);mission_car_epoch=epoch;}
@@ -3738,6 +3739,8 @@ static bool publish(Peer &p,int seat,int n){
 #endif
     auto &hint=h.interaction;
     hint.menu=car_pose(hero);
+    if(watch==seat&&seat>=1&&seat<4)
+        hint.menu=arrival_menus[seat].project(hint.menu);
     if(const auto *desc=FN(0x4809e0,uint8_t*,int)(h.room))hint.edges=drlight::exit_edges(desc+0x44);
     for(int j=0;j<n;++j){
         const auto &car=outbound.actors[j];
@@ -4498,6 +4501,16 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
     const uint8_t pose=(!blocked&&self&&!s.header.spectator&&!own_body_dead())?s.header.interaction.menu:0;
     const int n=car_menu_items(pose,car_menu.word,car_menu.label);
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INTERACT_LOG")){
+        static int previous=-1;
+        if(previous!=pose){
+            previous=pose;
+            char buf[88];snprintf(buf,sizeof(buf),"test: guest vehicle menu %u first %d",unsigned(pose),n?car_menu.word[0]:-1);
+            log_line(buf);
+        }
+    }
+#endif
     if(n&&remote_living>=0&&(remote_living&1)){
         bool riding=false;
         for(const auto &a:s.actors)
@@ -7199,11 +7212,15 @@ static void mission_tick(){
         // Observe actual attachments, including arrival and native player actions.
         // A command alone need not have boarded or released anyone.
         static unsigned occupants[4]{};
-        if(entering)memset(occupants,0,sizeof(occupants));
+        if(entering){
+            memset(occupants,0,sizeof(occupants));
+            for(auto &menu:arrival_menus)menu={};
+        }
         for(int i=0;i<4;++i){
             auto t=survivor[i];
             unsigned id=t?field(t,0x54):0;
-            if(id>Capacity||(id&&field(thing(id),0)!=id))continue;
+            if(id>Capacity||(id&&field(thing(id),0)!=id)){arrival_menus[i]={};continue;}
+            arrival_menus[i].observe(id,character[i],id?int8_t(thing(id)[0x23a]):0);
 #ifdef DRTC_ROAD_BENCH
             if(id&&bench_departing!=epoch&&int8_t(thing(id)[0x23a])==2){
                 bench_departing=epoch;

@@ -3845,6 +3845,32 @@ int main(int argc,char **argv){
              CHECK(!driver_can_depart(true,false));
              CHECK(driver_can_depart(true,true));
              CHECK(driver_can_depart(false,false));
+             ArrivalMenu arrival{};
+             const auto driving=vehicle_menu_pose(1,true);
+             CHECK(arrival.project(driving)==driving);
+             arrival.observe(12,2,-2);
+             CHECK(arrival.project(InVehicle)==InVehicle);
+             CHECK(arrival.project(0)==0);
+             arrival.observe(12,2,1);
+             CHECK(arrival.project(driving)==(InVehicle|CarReady|CarArriving));
+             CHECK(arrival.project(vehicle_menu_pose(0,true))==vehicle_menu_pose(0,true));
+             int words[CarWords];const char *labels[CarWords];
+             CHECK(car_menu_items(arrival.project(driving),words,labels)==4&&words[0]==0);
+             CHECK(!strcmp(labels[0],"LET'S BOOGIE"));
+             CHECK(car_choice_allowed(driving,words[0]));
+             arrival.observe(0,2,0);
+             arrival.observe(12,2,1);
+             CHECK(car_menu_items(arrival.project(driving),words,labels)==3&&words[0]==2);
+             for(int state:{0,2,3}){
+                 arrival={};arrival.observe(12,2,-2);arrival.observe(12,2,state);
+                 CHECK(arrival.project(driving)==driving);
+             }
+             arrival={};arrival.observe(12,2,-2);arrival.observe(13,2,1);
+             CHECK(arrival.project(driving)==driving);
+             arrival={};arrival.observe(12,2,-2);arrival.observe(12,3,1);
+             CHECK(arrival.project(driving)==driving);
+             arrival={};arrival.observe(12,2,-2);arrival.observe(12,0,-2);
+             CHECK(arrival.project(driving)==driving);
              DepartureHold gate{};
              CHECK(!gate.suppress(7,0));
              gate.stay(7,1);

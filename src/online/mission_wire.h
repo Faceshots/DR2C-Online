@@ -290,6 +290,23 @@ inline uint8_t vehicle_menu_pose(int state,bool ready){
     return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
 }
+// The native menu is built on arrival and outlives the drive-in animation.
+// Remember the initial attachment per seat, without changing the vehicle
+// animation, available drive actions or the authoritative ignition state.
+struct ArrivalMenu {
+    unsigned vehicle=0,owner=0;
+    bool initial=false;
+    void observe(unsigned car,unsigned character,int state){
+        if(!car||!character){*this={};return;}
+        if(vehicle!=car||owner!=character){
+            vehicle=car;owner=character;initial=state==-2;
+        }
+        if(state==0||state==2||state==3)initial=false;
+    }
+    uint8_t project(uint8_t pose)const{
+        return initial&&pose==(InVehicle|CarReady)?uint8_t(pose|CarArriving):pose;
+    }
+};
 // A Stay ballot belongs to the whole car. Ignore sustained drive commands
 // until the host observes a short quiet interval in active play. Never
 // count a paused frame, a duplicate tick or time spent on another map.
