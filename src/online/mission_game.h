@@ -3142,7 +3142,7 @@ static void test_route_input(uint8_t *hero){
     static bool seen[200];
     static bool routed;
     static float dx,dy;
-    if(!epoch||!hosting||!room_built(hero[4])||vote_showing()||hold_since||
+    if(!epoch||!hosting||hero[4]>=200||!room_built(hero[4])||vote_showing()||hold_since||
        (route!=SplitExit::Garage&&route!=SplitExit::Sewer))return;
     const auto now=GetTickCount64();
     if(!first){first=epoch;start=now;}
@@ -3159,7 +3159,7 @@ static void test_route_input(uint8_t *hero){
             goal=-1;
             for(int id=1;id<=Capacity;id++){
                 auto t=thing(id);
-                if(field(t,0)!=id||!t[4]||!room_built(t[4])||!*(void**)(t+0x94))continue;
+                if(field(t,0)!=id||!t[4]||t[4]>=200||!room_built(t[4])||!*(void**)(t+0x94))continue;
                 if(change){
                     char q[145];snprintf(q,sizeof(q),"test: route object %d kind %d room %d rad %.1f %.1f",id,t[2],t[4],*(float*)(t+0xac),*(float*)(t+0xb0));log_line(q);
                 }
@@ -3180,7 +3180,7 @@ static void test_route_input(uint8_t *hero){
         }else{
             int queue[200]={here},step[200]{},sx[200]{},sy[200]{};
             step[here]=-1;
-            int frontier=-1,unresolved_x=-1,unresolved_y=-1;
+            int frontier=-1,unresolved_x=-1,unresolved_y=-1,rank=1000;
             for(int head=0,tail=1;head<tail&&(goal<0||!step[goal]);head++){
                 int room=queue[head];
                 auto map=resident_grid(room);
@@ -3191,9 +3191,17 @@ static void test_route_input(uint8_t *hero){
                     if(change&&room==here){
                         char q[128];snprintf(q,sizeof(q),"test: route link %d %d to %d at %u %u dir %u state %d",i,j,dest,tile[0xfc],tile[0xfd],tile[0xfb],int8_t(tile[0xe8]));log_line(q);
                     }
-                    if(room==here&&(!dest||!room_built(dest)||(!tile[0xfc]&&!tile[0xfd]))&&
-                       !(room==1&&j>=map.h-2)&&(!dest||dest>=200||!seen[dest])&&unresolved_x<0){
-                        unresolved_x=i;unresolved_y=j;
+                    // Generated branches can end in a closet. Backtrack via the
+                    // first connected door to a room with an unexplored exit.
+                    if(dest<200&&(!dest||!seen[dest])&&!(room==1&&j>=map.h-2)&&
+                       (!dest||!room_built(dest)||(!tile[0xfc]&&!tile[0xfd]))){
+                        const bool edge=i<=1||j<=1||i>=map.w-2||j>=map.h-2;
+                        const int score=head*2+(edge?0:1);
+                        if(score<rank){
+                            rank=score;
+                            unresolved_x=room==here?i:sx[room];
+                            unresolved_y=room==here?j:sy[room];
+                        }
                     }
                     if(!dest||dest>=200||step[dest]||!room_built(dest)||(!tile[0xfc]&&!tile[0xfd]))continue;
                     queue[tail++]=dest;
@@ -3206,7 +3214,9 @@ static void test_route_input(uint8_t *hero){
             if(target>=0){tx=sx[target]*16+8;ty=sy[target]*16+8;}
             else if(unresolved_x>=0){tx=unresolved_x*16+8;ty=unresolved_y*16+8;}
             else{if(change)log_line("test: route no link");return;}
-            door_dir=grid.at(sx[goal],sy[goal])[0xfb]&3;
+            const auto door=grid.at(tx/16,ty/16);
+            if(!door||(door[0]!=15&&door[0]!=16))return;
+            door_dir=door[0xfb]&3;
         }
         if(tx<0||ty<0||tx>=grid.w*16||ty>=grid.h*16)return;
         const int w=grid.w,h=grid.h,from=int(py/16)*w+int(px/16),to=ty/16*w+tx/16;
