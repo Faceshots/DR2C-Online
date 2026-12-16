@@ -3430,8 +3430,8 @@ static int next_terrain_room(const TerrainOut &out,const uint8_t *hero){
     for(int room=0;room<TerrainRooms;++room)if(out.queued[room])return room;
     return -1;
 }
-// Protocol 78 already validates and renders LiveEmitters. Send one
-// verified vehicle-area light on the cosmetic lane when budget permits.
+// Protocol 78 already validates and renders LiveEmitters. Send verified
+// vehicle-area lights on the cosmetic lane when budget permits.
 static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
     struct State {
         uint64_t next=0;
@@ -3467,6 +3467,7 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
             int ix=-1,iy=-1;
             float peak=.039f;
             auto read=[&](int i,int j,float (&rgb)[3]){
+                if(i<0||j<0||i>=map.w||j>=map.h)return false;
                 const auto tile=map.at(i,j);
                 if(!tile)return false;
                 memcpy(rgb,tile+0x84,sizeof(rgb));return true;
@@ -3483,6 +3484,7 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
                 if(drlight::single_light(samples,ix,iy,lamp)&&lamp.rgb[0]>lamp.rgb[1]&&
                    lamp.rgb[1]>lamp.rgb[2]&&std::hypot(x-lamp.x,y-lamp.y)<100.f){
                     lamp.id=mission_car;out.count=1;
+                    if(drlight::rear_light(lamp,read,out.lights[1]))out.count=2;
                 }
             }
         }

@@ -516,6 +516,27 @@ int main(int argc,char **argv){
             CHECK(drlight::single_light(patch,23,18,lamp));
             CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
             CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            auto front=lamp;
+            front.x=258;front.y=432;front.id=17;
+            float separation=-84.f;
+            auto measured=[&](int x,int y,float (&rgb)[3]){
+                float u=x*16-front.x,v=y*16-front.y;
+                float intensity=std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
+                for(int c=0;c<3;c++)rgb[c]=front.rgb[c]*intensity;
+                u-=separation;
+                rgb[0]+=.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                return true;
+            };
+            drlight::Emitters pair{};
+            pair.epoch=pair.seq=1;pair.count=2;pair.lights[0]=front;
+            auto &rear=pair.lights[1];
+            CHECK(drlight::rear_light(front,measured,rear));
+            CHECK(drlight::valid(pair)&&std::abs(rear.x-174)<.02f&&std::abs(rear.radius-50)<.02f);
+            separation=84.f;
+            CHECK(drlight::rear_light(front,measured,rear)&&std::abs(rear.x-342)<.02f);
+            separation=65.f;
+            CHECK(!drlight::rear_light(front,measured,rear));
+            CHECK(!drlight::rear_light(front,[](int,int,float (&)[3]){return false;},rear));
             patch[0][0][2]=3;
             CHECK(!drlight::single_light(patch,23,18,lamp));
             patch[0][0][2]=NAN;

@@ -111,6 +111,40 @@ inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out
     }
     out=result;return true;
 }
+// The smaller red lamp is visible through the warm beam. Cancel only
+// the matching colour in the measured rear patch, then require a separate
+// point source at the observed spacing. Missing samples leave it dark.
+template<class Read>
+inline bool rear_light(const Emitter &front,Read read,Emitter &out){
+    if(!(front.rgb[1]>.1f&&front.rgb[0]>front.rgb[1]&&front.rgb[0]<2*front.rgb[1]&&
+         front.x>=0&&front.y>=0&&front.x<=8704&&front.y<=8704))return false;
+    const float ratio=front.rgb[0]/front.rgb[1];
+    for(int side:{-1,1}){
+        const int cx=int(std::round((front.x+side*84.f)/16)),cy=int(std::round(front.y/16));
+        int bx=-1,by=-1;
+        float peak=.04f;
+        auto residual=[&](int x,int y){
+            float v[3]{};
+            if(x<0||y<0||!read(x,y,v))return 0.f;
+            return v[0]-ratio*v[1];
+        };
+        for(int i=cx-1;i<=cx+1;i++)for(int j=cy-1;j<=cy+1;j++){
+            float red=residual(i,j);
+            if(red>peak){peak=red;bx=i;by=j;}
+        }
+        if(bx<1||by<1)continue;
+        float patch[3][3][3]{};
+        for(int i=0;i<3;i++)for(int j=0;j<3;j++)patch[i][j][0]=residual(bx+i-1,by+j-1);
+        Emitter tail{};
+        if(!single_light(patch,bx,by,tail)||tail.radius<42.f||tail.radius>58.f||
+           std::abs(tail.x-front.x-side*84.f)>5.f||std::abs(tail.y-front.y)>5.f||
+           tail.rgb[0]>.65f)continue;
+        // Emitter IDs distinguish light sources, independent of actor slots.
+        tail.id=front.id==65535?65534:65535;tail.slot=1;
+        out=tail;return true;
+    }
+    return false;
+}
 inline bool valid(const RoomTint& p){
     if(!p.epoch||p.room>=200||p.reserved||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
     if(p.precipitation<-10000||p.precipitation>10000||(p.room&&p.precipitation))return false;
