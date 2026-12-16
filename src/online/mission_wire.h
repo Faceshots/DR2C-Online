@@ -217,6 +217,14 @@ inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
+// The first native things pass is a black, displaced silhouette. The
+// regular scenery path does not cover active vehicles or inventory icons.
+constexpr float PropShadowDrop=.99f;
+inline float scenery_shadow(const Actor &a){
+    if(a.kind!=3||a.step||!a.visual||fire_only(a)||dropped_ember(a)||
+       (a.pose&LyingWeapon)||(a.prop_flags&1))return 0.f;
+    return .75f*(1.f-a.dim[3]/255.f);
+}
 inline uint8_t encode_ember_green(float green){
     if(!std::isfinite(green))return 0;
     return uint8_t(std::lround((std::clamp(green,.1f,.6f)-.1f)*510.f));
@@ -1090,6 +1098,22 @@ struct InputCounters {
         wheel_out=std::clamp(wd,-MaxWheelPerPacket,MaxWheelPerPacket);
         wheel=uint16_t(v.wheel_total);
         return true;
+    }
+};
+// The host may render several times without running human_update. Only
+// expire unpolled edges after two simulation ticks. A melee contact can
+// suspend human_input for five ticks while the world clock keeps running.
+// Contact can leave 2, 3 or 4 on the swing clock. Never extend a stun or a
+// blocked input, and never restart the wall-clock limit on repeat hits.
+struct AttackPollWindow {
+    uint32_t first=0;
+    uint64_t since=0;
+    bool active=false,contact=false;
+    bool expired(uint32_t tick,uint64_t now,int swing=0,unsigned freeze=0,bool blocked=false){
+        if(!active){first=tick;since=now;active=true;}
+        if(blocked||swing<2||swing>4)contact=false;
+        else if(freeze&&freeze<=5)contact=true;
+        return tick-first>=(contact?6u:2u)||now<since||now-since>=100;
     }
 };
 // A held input can begin its native animation a few ticks after the edge.

@@ -32,7 +32,10 @@ struct PropPoint {float x,y;};
 inline PropPoint prop_corner(int w,int h,bool flip,unsigned i,float cosine,float sine){
     const float u=((i>=2)!=flip?1.f:-1.f)*.5f*w;
     const float v=(i&1?1.f:-1.f)*.5f*h;
-    return {u*cosine+v*sine,v*cosine-u*sine};
+    // World Y increases down the screen. The native translation negates
+    // local Y before applying its basis. Using the inverse turn lights
+    // both quarter-turns from the diagonally opposite corner.
+    return {u*cosine-v*sine,v*cosine+u*sine};
 }
 inline float corner_light(const Corners &light,int c,float u,float v){
     const auto &r=light.rgb;

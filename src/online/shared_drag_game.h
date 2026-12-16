@@ -120,6 +120,15 @@ static bool receive(Peer &p,const drnet::Packet &packet){
     if(v.reply==Closed){if(board.menu==v.menu&&board.epoch==v.epoch)board={};return true;}
     if(v.menu==Trunk&&board.menu==Trunk&&(v.epoch<board.epoch||
        (v.epoch==board.epoch&&v.revision<board.revision)))return true;
+#ifdef DRTC_ROAD_BENCH
+    if(v.menu==Trunk&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SHARED_DRAG")&&
+       (board.menu!=Trunk||v.revision!=board.revision||v.held[0].item!=board.held[0].item)){
+        char row[220];int used=snprintf(row,sizeof(row),"test: trunk revision %u held %d",unsigned(v.revision),int(v.held[0].item));
+        for(unsigned i=0;i<14&&used>=0&&used<int(sizeof(row))-12;++i)
+            used+=snprintf(row+used,sizeof(row)-used," %d/%d",int(v.trunk[i].item),int(v.trunk[i].count));
+        log_line(row);
+    }
+#endif
     board=v;
     if(v.menu==Gear&&mine.token){
         int me=local_slot();if(me<1||me>=4)return false;

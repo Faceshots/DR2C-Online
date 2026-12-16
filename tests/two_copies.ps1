@@ -1,5 +1,6 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker, [switch]$SendClock)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker, [switch]$SendClock,
+      [ValidateRange(0,10000)][int]$LastSeatDelayMs = 0)
 # SendClock uses the separate same-PC fake built by tests/fake_steam/build_clock.py.
 # FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
@@ -227,6 +228,9 @@ try {
         }
     }
     foreach ($psi in $launches) {
+        if ($LastSeatDelayMs -and $IsolateSeats -and $Players -gt 1 -and $procs.Count -eq ($Players-1)) {
+            Start-Sleep -Milliseconds $LastSeatDelayMs
+        }
         $procs += [System.Diagnostics.Process]::Start($psi)
         if ($IsolateSeats) {
             $seatRoot = Join-Path $psi.EnvironmentVariables['APPDATA'] '.madgarden\DR2C'

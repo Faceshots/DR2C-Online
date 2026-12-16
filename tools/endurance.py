@@ -16,8 +16,10 @@ import time
 
 if __package__:
     from .session_monitor import Monitor
+    from . import stall_audit
 else:
     from session_monitor import Monitor
+    import stall_audit
 
 REPO = Path(__file__).resolve().parents[1]
 DLL = REPO / 'build/road-bench/Online Mod/overlay/dr_online.dll'
@@ -274,9 +276,10 @@ def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds, *,
            '-Shots', str(out/'shot'), '-HostEval', actions, '-Env', env]
     if send_clock:
         cmd.append('-SendClock')
-    proc = subprocess.run(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy', DRTC_NO_UPDATE_CHECK='1'),
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
+    with stall_audit.witness(out):
+        proc = subprocess.run(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy', DRTC_NO_UPDATE_CHECK='1'),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
     record = dict(scenario=kind, players=players, profile=profile, asymmetric=asymmetric,
                   cap_interval=fps == 30, seed=seed, seconds=seconds, exit=proc.returncode,
                   recipe_sha=recipe_sha, simulator_sha=simulator_sha,
@@ -557,6 +560,30 @@ def retained_ballot_timing(data, cut, start, stop):
                 guest_clicks=sum(stop <= t < closed for t in picks))
 
 
+def vehicle_context(host, seat, rejected):
+    """Relate expired input to the last logged seat transition on this PC.
+
+    Text timestamps are coarser than the animation clock. Avoid deciding
+    which side of the transition a press was on inside one clock quantum.
+    Counts describe timing only and never excuse a missed press.
+    """
+    counts = dict(riding=0, recently_exited=0, transition=0, other=0)
+    events = [(int(t)*1000, state) for t, state in re.findall(
+        rf'(?m)^(\d+) P{seat+1} (is in|left) the vehicle\b', host)]
+    for t in sorted(rejected):
+        if any(abs(t-at) <= 16000 for at, _ in events):
+            counts['transition'] += 1
+            continue
+        prior = max(((at, state) for at, state in events if at <= t), default=None)
+        if prior and prior[1] == 'is in':
+            counts['riding'] += 1
+        elif prior and t-prior[0] <= 500000:
+            counts['recently_exited'] += 1
+        else:
+            counts['other'] += 1
+    return counts
+
+
 def recovery_proof(folder, players):
     """One scripted P2 interruption. Connection sequence numbers can restart."""
     def log(n):
@@ -596,22 +623,42 @@ def recovery_proof(folder, players):
     # packets and the quantization of GetTickCount64 in the text logs.
     boundary = (start+stop)*500
     poses, inputs, starts = {}, {}, {}
+    # A pending decision can span a simulation freeze. Preserve evidence
+    # of a matching pre-cut input until its first terminal disposition.
+    pending, delayed, rejects = {}, {}, {}
     for row in trace(1):
         if row[0] == 'IM' and row[1] == 'H':
             t, seat = int(row[2]), int(row[4])
             poses.setdefault(seat, []).append((t, tuple(map(int, row[3:8])), int(row[8])))
-        elif row[0] == 'E' and row[2] in ('input-arrive', 'input-apply', 'host-start') and int(row[1]) >= boundary:
+        elif row[0] == 'E' and row[2] in ('host-edge', 'host-start', 'edge-unpolled'):
+            t, key, accepted = int(row[1]), int(row[3]), int(row[5])
+            seat, press = (key >> 8)-1, key & 255
+            if row[2] == 'host-edge':
+                pending[key] = t
+                continue
+            edge = pending.pop(key, None)
+            if t < boundary:
+                continue
+            if row[2] == 'edge-unpolled':
+                rejects.setdefault(seat, []).append((t, press))
+                continue
+            if (not accepted and edge is not None and
+                    -30_000 <= cuts[0]*1000-edge <= 180_000 and
+                    0 <= t-stop*1000 <= 150_000):
+                delayed.setdefault(seat, []).append((edge, press, t))
+            else:
+                starts.setdefault(seat, []).append((t, press, accepted))
+        elif row[0] == 'E' and row[2] in ('input-arrive', 'input-apply') and int(row[1]) >= boundary:
             t, tag = int(row[1]), row[2]
             a, b, c = map(int, row[3:6])
             if tag in ('input-arrive', 'input-apply') and b:
                 inputs.setdefault((c, a, b), {}).setdefault(tag, t)
-            elif tag == 'host-start':
-                starts.setdefault((a >> 8)-1, []).append((t, a & 255, c))
 
     for n in range(2, players+1):
         result = dict(process=n, verified=False)
         proof['seats'].append(result)
         owners, motion, sent, echoes, presses = set(), [], {}, {}, []
+        earlier = []
         cameras = []
         for row in trace(n):
             if row[0] == 'C':
@@ -624,6 +671,8 @@ def recovery_proof(folder, players):
                 if tag == 'local-seat':
                     owners.add(a)
                 if t < boundary:
+                    if tag == 'press-state':
+                        earlier.append((t, a))
                     continue
                 if tag == 'input-send':
                     sent.setdefault((a, b), []).append(t)
@@ -682,6 +731,14 @@ def recovery_proof(folder, players):
         # The press counter is eight bits. Match by time and seat, never
         # across the reconnect or across a later wrap of that counter.
         seen, orphan, duplicate = set(), 0, 0
+        prior = set()
+        for edge, press, at in delayed.get(seat, []):
+            matches = [t for t, p in earlier if p == press and 0 <= edge-t <= 2_000_000]
+            if len(matches) != 1 or matches[0] in prior or any(p == press and t <= at for t, p in presses):
+                orphan += 1
+            else:
+                prior.add(matches[0])
+        result['pre_hold_rejections'] = len(prior)
         for at, press, _ in starts.get(seat, []):
             candidates = [t for t, p in presses if p == press and 0 <= at-t <= 2000000]
             if len(candidates) != 1:
@@ -690,7 +747,23 @@ def recovery_proof(folder, players):
                 duplicate += 1
             else:
                 seen.add(candidates[0])
-        result.update(presses=len(presses), evaluated=len(seen), duplicate=duplicate, orphan=orphan)
+        # Count drops separately. They remain a review condition, never a
+        # successful input, even if the game correctly withheld an attack.
+        dropped = set()
+        expired = []
+        for at, press in rejects.get(seat, []):
+            matches = [t for t, p in presses if p == press and 0 <= at-t <= 2_000_000]
+            if len(matches) != 1:
+                orphan += 1
+            elif matches[0] in seen or matches[0] in dropped:
+                duplicate += 1
+            else:
+                dropped.add(matches[0])
+                expired.append(at)
+        if expired:
+            result['unpolled_vehicle_context'] = vehicle_context(host, seat, expired)
+        result.update(presses=len(presses), evaluated=len(seen), duplicate=duplicate, orphan=orphan,
+                      unpolled=len(dropped), unresolved=len(presses)-len(seen)-len(dropped))
         result['control_restored'] = -16 <= result['first_apply_ms'] <= 2000
         result['verified'] = bool(result['control_restored'] and seen and len(seen) == len(presses)
                                   and not orphan and not duplicate)
@@ -1089,6 +1162,10 @@ def inspect(folder, result):
                 issues.append('unverified_door_fixture')
         if kind == 'combat':
             combat_coverage(folder, result, issues)
+        if kind in ('combat', 'crowd'):
+            gaps = result['shared_gaps'] = stall_audit.review(folder, result['players'])
+            if gaps.get('count'):
+                issues.append('shared_event_pause')
     result.update(seats=seats,issues=sorted(set(issues)))
     return result
 

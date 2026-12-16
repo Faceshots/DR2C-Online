@@ -739,6 +739,30 @@ Save-SeatFailure 'duplicate'
             proof = e.recovery_proof(root, 4)
             self.assertTrue(proof['verified'])
             self.assertEqual(proof['seats'][1]['restore_ms'], 200)
+            h, g = root/'anim_log_p1.csv', root/'anim_log_p2.csv'
+            original = g.read_text()
+            g.write_text('E,900000,press-state,29,0,0\n'+original)
+            pending = 'E,960000,host-edge,1053,71,13\nE,6320000,host-start,1053,0,0\n'
+            h.write_text(pending+host)
+            recovered = e.recovery_proof(root, 4)
+            self.assertTrue(recovered['verified'])
+            self.assertEqual(recovered['seats'][0]['pre_hold_rejections'], 1)
+            for invalid in (pending.replace('1053,0,0', '1053,0,1'), pending.replace('960000','500000')):
+                h.write_text(invalid+host)
+                self.assertFalse(e.recovery_proof(root, 4)['verified'])
+            h.write_text(pending+host)
+            g.write_text(original)
+            self.assertFalse(e.recovery_proof(root, 4)['verified'])
+            h.write_text(host.replace('host-start,1025', 'edge-unpolled,1025'))
+            lost = e.recovery_proof(root, 4)
+            self.assertFalse(lost['verified'])
+            self.assertEqual(lost['seats'][0]['unpolled'], 1)
+            self.assertEqual(lost['seats'][0]['unpolled_vehicle_context']['other'], 1)
+            transitions = ('100 P4 is in the vehicle\n200 P3 left the vehicle\n'
+                           '600 P4 left the vehicle\n')
+            self.assertEqual(e.vehicle_context(transitions, 3, [0, 300000, 590000, 1000000, 1100001]),
+                             dict(riding=1, recently_exited=1, transition=1, other=2))
+            h.write_text(host)
             self.assertEqual(proof['seats'][1]['first_apply_ms'], 100)
             for name, old, new in [
                     ('online_p1.log', '6300 test', '6299 test'),

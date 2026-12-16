@@ -120,6 +120,34 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
+        AttackPollWindow wait{};
+        CHECK(!wait.expired(70,1000));
+        for(int i=1;i<=30;++i)CHECK(!wait.expired(70,1000+i));
+        CHECK(!wait.expired(71,1040));
+        CHECK(wait.expired(72,1050));
+        wait={};
+        CHECK(!wait.expired(0xffffffffu,0));
+        CHECK(!wait.expired(0,30));
+        CHECK(wait.expired(1,31));
+        wait={};
+        CHECK(!wait.expired(25,0));
+        CHECK(wait.expired(25,100));
+        wait={};
+        CHECK(!wait.expired(90,300,4,5));
+        for(unsigned i=1;i<=5;++i)CHECK(!wait.expired(90+i,300+i*16,3,5-i));
+        CHECK(wait.expired(96,396,3,5));
+        wait={};
+        CHECK(!wait.expired(100,500,2,4));
+        CHECK(!wait.expired(104,566,2,0));
+        CHECK(wait.expired(105,583,1,0));
+        wait={};
+        CHECK(!wait.expired(100,500,2,6));
+        CHECK(wait.expired(102,532,2,6));
+        for(unsigned i=0;i<4;++i){
+            wait={};
+            CHECK(!wait.expired(10,200,3,i==0?0:4));
+            CHECK(wait.expired(12,i==3?300:232,i==1?8:3,0,i==2));
+        }
         using A=AttackEvaluation;
         A window{1,1,662,410,3,34,1,1000};
         auto decision=[&](unsigned elapsed,int cooldown,int swing,bool held=true,bool owner=true,bool blocked=false){
@@ -724,7 +752,14 @@ int main(int argc,char **argv){
                 auto turned=drlight::prop_corner(64,32,false,i,0,1);
                 CHECK(p.x==(i<2?-32:32)&&p.y==((i&1)?16:-16));
                 CHECK(mirror.x==-p.x&&mirror.y==p.y);
-                CHECK(turned.x==p.y&&turned.y==-p.x);
+                auto other=drlight::prop_corner(64,32,false,i,0,-1);
+                auto mirrored=drlight::prop_corner(64,32,true,i,0,1);
+                CHECK(turned.x==-p.y&&turned.y==p.x);
+                CHECK(other.x==p.y&&other.y==-p.x);
+                CHECK(mirrored.x==-p.y&&mirrored.y==-p.x);
+                auto diagonal=drlight::prop_corner(64,32,false,i,.6f,.8f);
+                CHECK(std::abs(diagonal.x-(.6f*p.x-.8f*p.y))<.001f);
+                CHECK(std::abs(diagonal.y-(.6f*p.y+.8f*p.x))<.001f);
                 CHECK(drlight::corner_light(lit,0,i/2,i%2)==i);
             }
             CHECK(drlight::corner_light(lit,0,.5f,.5f)==1.5f);
@@ -4117,6 +4152,19 @@ int main(int argc,char **argv){
              prop.prop_flags=5;CHECK(prop_style_valid(prop));
              prop.step=1;CHECK(!prop_style_valid(prop));prop.step=0;
              prop.prop_flags=6;CHECK(!prop_style_valid(prop));}
+            {
+                Actor prop{};prop.kind=3;prop.visual=7;
+                CHECK(scenery_shadow(prop)==.75f);
+                prop.prop_flags=4;CHECK(scenery_shadow(prop)==.75f);
+                prop.dim[3]=170;CHECK(std::abs(scenery_shadow(prop)-.25f)<.001f);
+                prop.dim[3]=255;CHECK(!scenery_shadow(prop));prop.dim[3]=0;
+                prop.prop_flags=1;CHECK(!scenery_shadow(prop));prop.prop_flags=0;
+                for(auto pose:{FireOnly,DroppedEmber,LyingWeapon}){
+                    prop.pose=pose;CHECK(!scenery_shadow(prop));
+                }
+                prop.pose=0;prop.step=1;CHECK(!scenery_shadow(prop));
+                prop.step=0;prop.kind=1;CHECK(!scenery_shadow(prop));
+            }
             {
                 Actor chair{},parent{};chair.kind=3;chair.id=6;chair.carrier=1;chair.carrier_generation=33;
                 parent.kind=1;parent.id=1;parent.generation=33;

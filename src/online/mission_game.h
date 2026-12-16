@@ -596,7 +596,8 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     // Exercise the selected native exit choice only after a real crossing.
     // Avoid deferred script polls after the mission dictionary is unloaded.
     static const auto split=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
-    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&split!=road_bench::SplitExit::Off){
+    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&!getenv("DRTC_TEST_ROUTE_PAIR")&&
+       split!=road_bench::SplitExit::Off){
         static uint32_t visit;
         static uint64_t apart;
         static bool prompted;
@@ -638,7 +639,14 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
         }
     }
 #endif
-    if(seat!=1||(!drops&&!log))return;
+    int test_seat=1;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")){
+        const char *slot=getenv("DRTC_TEST_DROP_SEAT");
+        if(slot&&(*slot=='3'||*slot=='4')&&!slot[1])test_seat=*slot-'1';
+    }
+#endif
+    if(seat!=test_seat||(!drops&&!log))return;
     const uint64_t now=GetTickCount64();
     static uint32_t seen_epoch;static uint64_t next_drop;static const char *cursor;
     if(seen_epoch!=epoch){seen_epoch=epoch;next_drop=now+6000;cursor=drops;}
@@ -649,7 +657,7 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     // B3 setup is external to the game. Do not replace the survivor's
     // equipment while native input is applying or a swing is in flight.
     if(due&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STABLE_LOADOUT")&&
-       ((peers[0].latch.active_buttons&1u)||peers[0].eval_attack_seq||*(int*)(t+0x22c)>0))
+       ((peers[test_seat-1].latch.active_buttons&1u)||peers[test_seat-1].eval_attack_seq||*(int*)(t+0x22c)>0))
         due=false;
 #endif
     if(drops&&cursor&&*cursor&&due&&!field(t,0x54)){
@@ -657,16 +665,16 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
         char script[256];snprintf(script,sizeof(script),"%.*s",int(std::min<size_t>(n,255)),cursor);
         cursor=end?end+1:cursor+n;next_drop=now+8000;
         as_player(t,script);
-        char l[300];snprintf(l,sizeof(l),"test: dropped for P2: %s",script);log_line(l);
+        char l[300];snprintf(l,sizeof(l),"test: dropped for P%d: %s",test_seat+1,script);log_line(l);
     }
     if(!log)return;
     struct Snap{uint16_t weapon;int loot[8];};
     static Snap last{};static bool have;
     Snap s{};s.weapon=actor_equipped_weapon(t);
     for(int k=0;k<8;k++)s.loot[k]=FN(0x45c530,int,uint8_t*,int)(t,k);
-    if(pressed&6){char l[64];snprintf(l,sizeof(l),"test: P2 pressed %s",pressed&4?"Use":"button 2");log_line(l);}
+    if(pressed&6){char l[64];snprintf(l,sizeof(l),"test: P%d pressed %s",test_seat+1,pressed&4?"Use":"button 2");log_line(l);}
     if(have&&memcmp(&s,&last,sizeof(s))){
-        char l[200];snprintf(l,sizeof(l),"test: P2 now holds weapon %u, loot %d %d %d %d %d %d %d %d",s.weapon,
+        char l[200];snprintf(l,sizeof(l),"test: P%d now holds weapon %u, loot %d %d %d %d %d %d %d %d",test_seat+1,s.weapon,
                              s.loot[0],s.loot[1],s.loot[2],s.loot[3],s.loot[4],s.loot[5],s.loot[6],s.loot[7]);
         log_line(l);
     }
@@ -807,15 +815,16 @@ static void read_human_input(uint8_t *t){
         }
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"input-apply",epoch,p.applied_input,seat);
-        // Test only. Supply movement to the existing host input path after
-        // Stay resolves. Keep normal collision, door and ownership checks.
-        if(seat==1&&epoch&&bench_regroup==epoch&&!p.input_barrier&&getenv("DRTC_TEST_ROUTE"))
+        // A paired route starts the same follower before the first ballot.
+        // Supply axes and Use only, retaining native collision and room checks.
+        static const bool paired=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROUTE_PAIR");
+        if(seat==1&&epoch&&(bench_regroup==epoch||paired)&&!p.input_barrier&&getenv("DRTC_TEST_ROUTE"))
             test_route_input<true>(t,&v);
 #endif
-        p.pending_attack_ticks=0; // input read this tick
+        p.attack_wait={}; // input read this tick
     }else{
         p.door_tap={};
-        p.pending_attack_ticks=0;
+        p.attack_wait={};
         if(uint8_t aseq=p.latch.consume_attack_seq()){
             p.eval_attack_seq=0;p.last_attack_ack=aseq;p.last_attack_accepted=false;
 #ifdef DRTC_ROAD_BENCH
@@ -1686,13 +1695,28 @@ static Action source(uint8_t *t,bool shot){
     }
     return {token,unsigned(seat+1),id,shot};
 }
+// Selection is distinct from the later damage call. Log target identity
+// on entry even when native logic returns before applying any damage.
+static void application(uint8_t *t){
+    if(!action.seat||!action.serial)return;
+    const unsigned target=field(t,0x118);
+    if(!target||target>Capacity)return;
+    auto *victim=thing(target);
+    if(field(victim,0)!=target||victim[2]!=2||victim[4]!=t[4])return;
+    if(auto *f=animlog::open(save_dir))
+        fprintf(f,"QAapply,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
+                unsigned(t[4]),action.seat,unsigned(action.shot),action.id,action.serial,target,life[target]);
+}
 static int melee(uint8_t *t,int extra){
     const auto saved=action;action=source(t,false);
+    application(t);
     const int ret=FN(0x45dae0,int,uint8_t*,int)(t,extra);
     action=saved;return ret;
 }
 static int shot(uint8_t *t){
     const auto saved=action;action=source(t,true);
+    application(t);
     const int ret=FN(0x45e190,int,uint8_t*)(t);
     action=saved;return ret;
 }
@@ -1730,10 +1754,20 @@ struct QueryHealth {
         for(unsigned i=0;i<q->count;i++)if(q->samples[i].id==id)return;
         q->samples[q->count++]={id,life[id],*(int*)(z+0x254),historical};
     }
-    void finish(){
+    void finish(uint8_t *source,uintptr_t callback){
         active_query=parent;
+        if(!count)return;
+        const auto origin=audit::source(source,query.shot);
+        const unsigned mode=callback==0x4bd7a0?2u:unsigned(query.shot);
+        const unsigned selected=mode==2?0u:field(source,0x118);
         for(unsigned i=0;i<count;++i){
             const auto &v=samples[i];
+            if(origin.seat&&origin.serial)
+                if(auto *f=animlog::open(save_dir))
+                    fprintf(f,"QAcontact,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                            (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
+                            unsigned(query.room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
+                            selected,unsigned(v.historical));
             auto t=thing(v.id);
             const bool valid=field(t,0)==v.id&&t[2]==2&&t[4]==query.room&&life[v.id]==v.generation;
             if(!valid){animlog::event(animlog::open(save_dir),monotonic_us(),"hp-unresolved",v.id,query.shot,v.historical);continue;}
@@ -1770,7 +1804,7 @@ static int nearby(float x,float y,uintptr_t callback,uint8_t *source){
 #endif
     const int result=FN(0x44d580,int,float,float,uintptr_t,uint8_t*)(x,y,callback,source);
 #ifdef DRTC_ROAD_BENCH
-    health.finish();
+    health.finish(source,callback);
 #endif
     query=old;return result;
 }
@@ -1782,7 +1816,7 @@ static int area(float x,float y,float range,uintptr_t callback,uint8_t *source){
 #endif
     const int result=FN(0x44d6c0,int,float,float,float,uintptr_t,uint8_t*)(x,y,range,callback,source);
 #ifdef DRTC_ROAD_BENCH
-    health.finish();
+    health.finish(source,callback);
 #endif
     query=old;return result;
 }
@@ -1825,11 +1859,50 @@ static int overlap(float x,float y,float r,uint8_t *z){
     return 1;
 }
 }
+#ifdef DRTC_ROAD_BENCH
+// Compare submitted vertex colours, not screenshots of different camera
+// positions. No actor, camera or renderer state is modified by the observer.
+static void shade_trace(char side,unsigned id,unsigned generation,unsigned room,int sprite,
+                        float x,float y,float cx,float cy,const uint8_t *quad){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SHADE_LOG");
+    if(!enabled||!quad||id==0||id>Capacity||!animlog::enabled())return;
+    static uint64_t due[2][Capacity+1];
+    const auto now=monotonic_us();
+    auto &next=due[side=='S'||side=='T'][id];
+    if(now<next)return;
+    next=now+250000;
+    if(auto f=animlog::open(save_dir)){
+        fprintf(f,"QAshade,%c,%llu,%u,%u,%u,%u,%d,%.2f,%.2f,%.2f,%.2f",
+                side,(unsigned long long)now,hosting?epoch:replica.shown.header.epoch,room,id,generation,sprite,x,y,cx,cy);
+        for(int i=0;i<4;++i){
+            const auto c=quad+32*i+16;
+            fprintf(f,",%u,%u,%u,%u",unsigned(c[0]),unsigned(c[1]),unsigned(c[2]),unsigned(c[3]));
+        }
+        fputc('\n',f);
+    }
+}
+static uint8_t *test_shaded_item(uint8_t *t,void *sprite,int blend){
+    static const bool observe=getenv("DRTC_TEST_SHADE_LOG")!=nullptr;
+    const auto *ink=(const float*)0x4d1110;
+    const bool shadow=observe&&ink[0]==0&&ink[1]==0&&ink[2]==0;
+    auto *quad=FN(0x44a860,uint8_t*,uint8_t*,void*,int)(t,sprite,blend);
+    if(observe&&hosting&&active&&!blend&&t&&sprite){
+        const unsigned id=field(t,0);
+        const uintptr_t delta=uintptr_t(sprite)-*(const uintptr_t*)0x86ca3c;
+        if(id&&id<=Capacity&&thing(id)==t&&delta%32==0&&delta/32<unsigned(sprites()))
+            shade_trace(shadow?'S':'H',id,life[id]?life[id]:1,t[4],int(delta/32),*(float*)(t+0x2c),*(float*)(t+0x30),
+                        *(float*)0xa10340,*(float*)0xa10344,quad);
+    }
+    return quad;
+}
+#endif
 static bool hook_sites(){
     if(!fx::hook_dispatch())log_line("Combat particle draw hook unavailable.");
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
 #ifdef DRTC_ROAD_BENCH
+        {0x46eb78,0x44a860,(uintptr_t)test_shaded_item},
+        {0x46ed5c,0x44a860,(uintptr_t)test_shaded_item},
         {0x4bf40b,0x452710,(uintptr_t)rewind_hits::audit::allocate},
         {0x464b3c,0x45dae0,(uintptr_t)rewind_hits::audit::melee,0xe9},
         {0x4bec5e,0x45e190,(uintptr_t)rewind_hits::audit::shot},
@@ -2135,9 +2208,9 @@ static int collect(){
             a.kind=3;
 #ifdef DRTC_ROAD_BENCH
             if(getenv("DRTC_TEST_PROP_PATH")){
-                static uint32_t noted[Capacity+1];
-                if(noted[id]!=epoch){
-                    noted[id]=epoch;
+                static uint32_t noted[Capacity+1],generation[Capacity+1];
+                if(noted[id]!=epoch||generation[id]!=a.generation){
+                    noted[id]=epoch;generation[id]=a.generation;
                     char line[225];
                     const auto c=(const float*)(t+0xc0);
                     snprintf(line,sizeof(line),"test: appearance %d sub %d role %d draw %d sprite %d rgba %.2f %.2f %.2f %.2f scale %.2f %.2f",
@@ -2154,13 +2227,16 @@ static int collect(){
             const bool native_car=id==mission_car&&mission_car_epoch==epoch;
             const bool parked=!native_car&&t[2]==3&&t[3]==3&&cars>0&&a.visual>=cars&&
                 (a.visual-cars)%6<4&&cars+(a.visual-cars)/6*6+5<limit;
-            if(t[3]!=4){
+            const int particles_base=*(const int*)0x86c88c;
+            const bool ember=t[3]==4&&particles_base>0&&a.visual==particles_base+0xf;
+            // Native draw multiplies the tint and alpha for every visible
+            // thing. Only an actual ember uses the separate green channel.
+            if(!ember){
                 capture_prop_style(a,(const float*)(t+0xc0));
                 a.prop_flags=t[0x6f]!=0;
                 if(parked)a.prop_flags|=uint8_t((1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)))<<1);
             }
-            const int particles_base=*(const int*)0x86c88c;
-            if(t[3]==4&&particles_base>0&&a.visual==particles_base+0xf){
+            if(ember){
                 // _thing_spawn_ember (0x452890) makes a world actor with unlit color (1, random green, .01).
                 a.pose=DroppedEmber;
                 a.upper=encode_ember_green(*(const float*)(t+0xc4));
@@ -2966,7 +3042,7 @@ static bool end_view(Peer &p){
     int seat=int(&p-peers)+1;
     if(seat>=1&&seat<4){published_actors[seat]={};memset(&actor_stream[seat],0,sizeof(actor_stream[seat]));}
     p.has_view=false;p.door_visit={};p.pending_door={};p.door_tap={};p.playback={};p.seen_delay_ms=0;p.latch.reset();p.input={};p.input_at=0;
-    p.eval_attack_seq=0;p.last_attack_ack=0;p.pending_attack_ticks=0;p.last_attack_accepted=false;
+    p.eval_attack_seq=0;p.last_attack_ack=0;p.attack_wait={};p.last_attack_accepted=false;
     return send_packet(p,Type::MissionEnd,&p.mission_epoch,sizeof(p.mission_epoch));
 }
 // Age of the oldest reliable byte to this guest still queued or unacknowledged, or Steam's lane 1 queue
@@ -3239,7 +3315,8 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
             }
         }
     }
-    if(bench_regroup==epoch){
+    static const bool paired=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROUTE_PAIR");
+    if(bench_regroup==epoch||(Follow&&paired)){
         auto leader=survivor[0],buddy=survivor[1];
         if(!leader||!buddy||leader==buddy||!alive_on_team(character[0])||!alive_on_team(character[1]))return;
         const bool together=leader[4]==buddy[4]&&std::hypot(*(float*)(leader+0x2c)-*(float*)(buddy+0x2c),
@@ -3392,6 +3469,7 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
     *(float*)(hero+0x16c)=dx;*(float*)(hero+0x170)=dy;
     if(dx||dy)*(float*)(hero+0x158)=FN(0x41d4e0,float,float,float)(dx,dy);
     if(!routed||std::hypot(tx-px,ty-py)>(spare&&here==goal?72:24))return;
+    if(paired&&here==goal&&survivor[1]&&alive_on_team(character[1])&&survivor[1][4]!=here)return;
     const bool use=now%200<80;
     *(uint32_t*)(hero+0x260)=use?4:0;
     // Host input was synthesized after the native input read. Use the
@@ -4063,6 +4141,38 @@ struct TileLightWindow {
     }
 };
 static TileLightWindow tile_lights;
+// _game_draw_things submits all silhouettes before the first coloured
+// body. Preserve the base-frame pivot, facing, shake-free parked lift and
+// transparency. Never resample animation, mutate gameplay or advance RNG.
+static void draw_scenery_shadow(const Actor &a,DrawPosition at,float x,float y,float scale){
+    const float alpha=scenery_shadow(a);
+    if(alpha<=0.f||a.visual>=sprites())return;
+    set_position(x,y+PropShadowDrop*scale,scale);
+    if(a.size_x)FN(0x409d00,void,double)(scale*(1.+a.size_x/32.));
+    if(a.size_y)FN(0x409d10,void,double)(scale*(1.+a.size_y/32.));
+    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,alpha);
+    if(const unsigned parked=a.prop_flags>>1){
+        const auto pose=car_shake(0.f,float(a.item_turn)*360.f/256.f,0,0.f);
+        FN(0x409f60,void,double)(pose.lift);
+        FN(0x409bb0,void,double)(pose.turn);
+        const int base=*(int*)0x86c898;
+        if(base>0&&a.visual>=base&&(a.visual-base)%6<4)
+            draw_sprite_placed(base+(a.visual-base)/6*6+4+int(parked)-1,a.facing);
+    }else{
+        FN(0x409bb0,void,double)(a.item_turn*360./256.);
+        FN(0x409f10,void,double,double)(a.item_dx*.25,a.item_dy*.25);
+    }
+#ifdef DRTC_ROAD_BENCH
+    auto sprite=*(uint8_t**)0x86ca3c+32*a.visual;
+    if(*(void**)(sprite+0x1c)){
+        auto *quad=FN(0x47a720,uint8_t*,void*,int,int)(sprite,a.facing,0);
+        shade_trace('T',a.id,a.generation,a.room,a.visual,at.x,at.y,tile_lights.camera_x,tile_lights.camera_y,quad);
+    }
+#else
+    (void)at;
+    draw_sprite_placed(a.visual,a.facing);
+#endif
+}
 // The local sprite batch returns four vertices. Only RGB is replaced.
 // Preserve the native placement, UVs, alpha and the previous unlit fallback.
 static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees,const Actor &style){
@@ -4091,6 +4201,9 @@ static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees,const Ac
             quad[i*32+16+c]=uint8_t((255-style.dim[c])*std::clamp(rgb[c],0.f,1.f));
         }
     }
+#ifdef DRTC_ROAD_BENCH
+    shade_trace('G',style.id,style.generation,style.room,id,at.x,at.y,grid.camera_x,grid.camera_y,quad);
+#endif
 }
 // The light inputs of the shown room's sign tiles inside the lit window: the sign boxes rerun the native shader
 // with their own width (_shop_sign_action).
@@ -5937,6 +6050,11 @@ static void render(){
                 feedback.interaction.amount(s.header.epoch,a.room,now_ms):0.f;
             draw_player_ring(a.seat,pulse);
         }
+        for(unsigned k=0;k<item_count;++k){
+            const auto &item=items[k];
+            if(item.a.kind==3)draw_scenery_shadow(item.a,item.xy,ox+item.xy.x*scale,
+                oy+projected_y(item.xy.y,item.z)*scale,scale);
+        }
         for(unsigned k=0;k<item_count;k++){
             const auto &raw=*items[k].raw;const auto &a=items[k].a;
             const DrawPosition xy=items[k].xy;
@@ -6020,7 +6138,11 @@ static void render(){
                     if(a.pose&WeaponCentred){
                         FN(0x409d20,void,float,float,float,float)(1,1,1,1);
                         FN(0x406460,void,void*,int,int)(sprite,a.facing,0);
-                    }else FN(0x47a720,void,void*,int,int)(sprite,a.facing,0);
+                    }else{
+                        // Native _item_draw uses the physical rotation for
+                        // lighting, separate from the floor sprite's pivot.
+                        draw_lit_prop(a.visual,a.facing,xy,lying_angle(a)+(a.facing?90.f:-90.f),a);
+                    }
                     continue;
                 }
 #ifdef DRTC_ROAD_BENCH
@@ -6844,7 +6966,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
                     // A more recent blocked edge already supersedes the
                     // unpolled one. Never publish the older id afterward.
                     p.latch.cancel_ballot_queue(p.input);
-                    p.pending_attack_ticks=0;
+                    p.attack_wait={};
                     reply_to_ballot(p,seat,v.attack_seq,uint32_t(packet.useq),false);
                 }
             }
@@ -7363,7 +7485,7 @@ static void mission_tick(){
                 auto &p=peers[seat-1];
                 if(!p.has_view||p.mission_epoch!=epoch||p.input.epoch!=epoch)continue;
                 if(const auto press=p.latch.cancel_ballot_queue(p.input)){
-                    p.pending_attack_ticks=0;
+                    p.attack_wait={};
                     p.eval_attack_seq=0;p.last_attack_ack=press;p.last_attack_accepted=false;
 #ifdef DRTC_ROAD_BENCH
             if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
@@ -7498,14 +7620,19 @@ static void mission_tick(){
 #endif
                 peers[i].last_attack_ack=peers[i].eval_attack_seq;
                 peers[i].last_attack_accepted=accepted;
-                peers[i].eval_attack_seq=0;peers[i].pending_attack_ticks=0;
+                peers[i].eval_attack_seq=0;peers[i].attack_wait={};
             }else if((peers[i].latch.pending_attack_seq||peers[i].latch.queued[PressAttack])&&!frozen){
-                // Two ticks without an input read: the survivor cannot attack now, so reject the presses.
-                if(++peers[i].pending_attack_ticks>=2){
+                const auto world=*(const uint32_t*)0x7cba40;
+                auto *actor=survivor[i+1];
+                const bool blocked=!actor||actor[0x64]||field(actor,0x25e)||field(actor,0x54)||
+                    hold_since||vote_showing()||(panel::view.opened&(1u<<(i+1)))||npcdlg::seat_viewing(i+1);
+                if(peers[i].attack_wait.expired(world,GetTickCount64(),
+                       blocked?0:*(const int*)(actor+0x22c),blocked?0:actor[0x27e],blocked)){
                     peers[i].last_attack_ack=peers[i].latch.drop_attacks();
 #ifdef DRTC_ROAD_BENCH
             if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
-                "edge-unpolled",((i+2)<<8)|peers[i].last_attack_ack,epoch,0);
+                        "edge-unpolled",((i+2)<<8)|peers[i].last_attack_ack,epoch,
+                        int(world-peers[i].attack_wait.first));
 #endif
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_VOTE_EDGE"))
@@ -7513,9 +7640,9 @@ static void mission_tick(){
                                        i+1,peers[i].last_attack_ack,int(peers[i].input_useq));
 #endif
                     peers[i].last_attack_accepted=false;
-                    peers[i].pending_attack_ticks=0;
+                    peers[i].attack_wait={};
                 }
-            }
+            }else peers[i].attack_wait={};
         }
         // Pace full/delta scenes at 20 Hz via QPC (automatically relaxing to 10 Hz under
         // Steam send-queue congestion) and send player poses on every host tick (at most ~69 Hz),

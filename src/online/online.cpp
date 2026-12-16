@@ -101,7 +101,8 @@ struct Peer {
     drmission::InputCounters input_counters{}; // host: baselines of this guest's running totals
     drmission::GuestInputCounters guest_input{}; // guest (peers[0]): running totals sent to the host
     uint64_t input_sent_us{};                  // guest: last MissionInput send
-    uint8_t eval_attack_seq{},last_attack_ack{},pending_attack_ticks{};
+    uint8_t eval_attack_seq{},last_attack_ack{};
+    drmission::AttackPollWindow attack_wait{};
     bool last_attack_accepted{};
     drmission::AttackEvaluation evaluation{};
     uint16_t eval_prev_258{};

@@ -1,5 +1,17 @@
 # Where we left off
 
+## P85 | Guest scenery, four seats and input evidence
+
+Keep testing locally. Protocol and Steam transport unchanged. The guest now draws the native displaced silhouette before coloured scenery, preserves tint for non-ember props and lights uncentred floor items per corner. In the trader camp, 18 paired scenery identities matched on sampled shadow colour and alpha. The guest projection was also sampling rotated props in the opposite direction. Use python tools/shade_audit.py with host and guest animation CSVs and optional start and stop times in microseconds to compare the same view. A garage replay with P1 spectating P2 matched RGBA on 1,335 aligned shadow samples and averaged 0.171/255 absolute RGB error on 1,470 surface samples. These are submitted colours, not final pixels. In the fake Steam bench enable DRTC_TEST_ANIM_LOG and DRTC_TEST_SHADE_LOG on both copies. QAshade S/T is the host/guest shadow pair and H/G is the colour pair. Match epoch, room, object, generation and sprite. Discard earlier traces that conflated the two passes.
+
+For QA contact attribution run python tools/contact_audit.py on the host animation CSV. Across four combat trials, 84 of 89 overlapping action-target pairs were selected and all 84 had a subsequent application and damage callback. Five were unselected. Four callbacks had no matching probe and five crowd rows lacked attribution. No repeated positive action-target pair on living targets. The shared crowd stall did not recur. Future combat and crowd endurance runs record an independent clock and flag common event gaps at 100 ms. A gap alone cannot establish cause.
+
+A pending guest press now expires after two simulation ticks, allowing up to six ticks during short native melee freezes with a 100 ms limit instead of two render updates. Recovery analysis distinguishes a pre-hold rejection from a fresh press and reports vehicle context for expired presses. Do not replay attacks after disembarkation or score a rejection as accepted. Use -LastSeatDelayMs 3200 with -IsolateSeats for staggered joins. The last full D4 reached summary before the cut. In a controlled Rest Stop repeat with P1 spectating, all three guests resumed. All 228 post-hold presses were evaluated once. Repeat the unmodified pilot before scoring it.
+
+Four seats agreed on the contested equipment, roster and host trunk move checks. The three-seat driver stayed put until P1 returned and departed 1.109 s later at simulated 300 ms RTT with jitter and loss. For paired garage and sewer route fixtures add DRTC_TEST_ROUTE_PAIR on the host to DRTC_TEST_ROUTE. It supplies companion axes and Use locally. Both living players completed the garage return-to-car route and sewer ladder and entered another mission. Still check independent navigation, alternate car and long runs.
+
+Next isolate white headwear at death, compare stationary lighting across walls and props, investigate input around vehicle exits and obtain an independent clock trace if the crowd pause returns. Physical controllers, listening tests and real Cloud account switches remain external. Continue capturing any script fault on recurrence. Stable qualification is incomplete.
+
 ## P85 | Four-player testing and local incident reports
 
 Continue two-, three- and four-player testing. Investigate the historical compiler failures only if there is new evidence. Preserve the first failing bench directory before retrying. Keep the incomplete-script disconnect guard. Stable release still needs gameplay and package qualification.
