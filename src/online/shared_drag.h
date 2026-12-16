@@ -3,7 +3,7 @@
 #include <cstring>
 
 namespace drdrag {
-enum Menu:uint8_t { Gear=1, Trunk=2 };
+enum Menu:uint8_t { Gear=1, Trunk=2, Roster=3 };
 enum Op:uint8_t { Watch=1, Leave, Take, Move, Release };
 enum Reply:uint8_t { Update, Granted, Refused, Closed };
 constexpr uint16_t Extent=4095;
@@ -31,7 +31,7 @@ struct View {
 inline bool empty(const Grip &g){return !g.token&&!g.item&&!g.x&&!g.y&&!g.key;}
 inline bool valid(const Grip &g,int menu){
     return g.token&&g.item&&g.item<=1025&&g.x<=Extent&&g.y<=Extent&&
-        ((menu==Gear&&g.key<36)||(menu==Trunk&&g.key<14));
+        ((menu==Gear&&g.key<36)||(menu==Trunk&&g.key<14)||(menu==Roster&&g.key<8&&g.item<=255));
 }
 inline bool valid(const Input &v){
     if(!v.epoch||!v.revision||v.seat>=4||v.menu!=Gear||v.op<Watch||v.op>Release)return false;

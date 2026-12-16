@@ -1,5 +1,13 @@
 # Where we left off
 
+## Protocol 80 | Road order on a separate local branch
+
+The vehicle feature wraps the stock driving and road-pause portrait handlers. Its local drag path has no network reservation. The old online ROAD ROSTER page was a text projection refreshed on crew changes. The host published CrewEntry by team position, with ownership resolved by character ID.
+
+Protocol 80 adds a revisioned road order and shared card holds. Tab opens the full order, including passengers. The host only calls the installed seat swap word after checking both IDs, held target, scene, membership, duplicates, ownership and the proposed permutation. No human-owned survivor may end up at index four or later. The mod does not issue a separate leader command. The native vehicle rule remains responsible for leader changes involving a passenger.
+
+Two-seat guest-driven swaps at zero delay and at 150 ms each way with jitter preserved the character/owner mapping and equipment through field deployment. The same-card race produced a visible refusal. The first paused roster kept its old lower portrait row despite the correct transmitted order. Rebuilding the native popup after commit corrected that display. See the local Shared-drag QA evidence. Physical pointer input over the vehicle feature, controller navigation, full passenger layouts, concurrent moves, immediate scene changes, reconnect, leadership, prediction, doors, death and spectator handoff still need independent checks. No four-seat or release credit.
+
 ## Protocol 79 | Shared equipment selection
 
 Start from the P78 trunk checkpoint work. On Equip the host is still the only writer. Guests on the stop screen get a read-only 14-cell view. They can see the moving item and the original slot remains occupied until the native drop. There is no guest trunk operation and Trash is outside the projection. In mission Gear either player can pick up an accessible item, but a swap must involve their own survivor. A selection is predicted locally. The host accepts one holder per slot and checks both ends at commit. A losing claim clears the native selection and plays the rejection cue. Ten seconds of silence expires a remote hold.

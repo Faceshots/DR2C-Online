@@ -755,6 +755,7 @@ static void guest_rain(int bush_y){
 // screen is black behind its panel.
 #include "title_run.h"
 #include "shared_drag_draw.h"
+#include "road_order_game.h"
 static void __cdecl title_scenery(){
     // A safe trader opens a native event panel over the guest's mission.
     // The title road is still resident, but is not this panel's backdrop.
@@ -888,7 +889,7 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
-    if(state()==int(State))shared_drag::draw();
+    if(state()==int(State)){shared_drag::draw();road_order::draw();}
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);
@@ -1013,10 +1014,10 @@ static void layout(const char *title){
 #include "../../tests/road_autopick.h"
 #endif
 static void update_online_ui(){
-    shared_drag::tick();
+    shared_drag::tick();road_order::tick();
 #if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
     shared_drag::test();
-    road_bench::tick();
+    if(!road_order::bench())road_bench::tick();
 #endif
     text_size::load();
     host_road_backdrop();

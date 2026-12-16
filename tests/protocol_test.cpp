@@ -245,7 +245,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==79);
+        CHECK(Version==80);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -5972,6 +5972,39 @@ int main(int argc,char **argv){
                 if(valid(v))for(auto &slot:v.held)if(slot.token)CHECK(slot.key<36&&slot.item<=1025);
                 auto q=pick;((uint8_t*)&q)[seed%sizeof(q)]^=uint8_t(1u<<(i%8));
                 if(valid(q))CHECK(q.seat<4&&q.grip.key<36&&q.grip.item<=1025);
+            }
+        }
+        {
+            drorder::Snapshot v{9,5,0,{{1,2,3,4,5,6,7,8},{2,1,0,0,0,0,0,0}}};
+            drorder::Action a{9,5,{13,1,1,2,0},1,drorder::Drop,1,2};
+            v.held[1]=a.source;
+            CHECK(send_ok(host,Type::RosterInput,&a,sizeof(a),3));
+            CHECK(send_bad(guest,Type::RosterInput,&a,sizeof(a),6));
+            CHECK(send_ok(guest,Type::RosterView,&v,sizeof(v),6));
+            CHECK(send_bad(host,Type::RosterView,&v,sizeof(v),4));
+            drorder::Team out{};
+            CHECK(drorder::proposed(v,a,out)&&out.owner[1]==2&&out.owner[0]==1);
+            for(unsigned from=0;from<8;from++)for(unsigned to=0;to<8;to++){
+                auto b=v;auto q=a;
+                b.held[1].key=q.source.key=from;b.held[1].item=q.source.item=from+1;
+                q.to=to;q.target=to+1;
+                bool permitted=from!=to&&!(from<2&&to>=4)&&!(to<2&&from>=4);
+                CHECK(drorder::proposed(b,q,out)==permitted);
+                if(permitted)CHECK(out.id[from]==to+1&&out.id[to]==from+1&&out.owner[from]==b.team.owner[to]);
+            }
+            auto b=v;b.held[2]={3,2,0,0,1};CHECK(!drorder::proposed(b,a,out));
+            b=v;b.team.owner[2]=1;CHECK(!drorder::valid(b));
+            b=v;b.team.id[7]=1;CHECK(!drorder::valid(b));
+            b=v;b.team.owner[2]=5;CHECK(!drorder::valid(b));
+            b=v;b.revision++;CHECK(!drorder::proposed(b,a,out));
+            for(int i=0;i<11;i++){
+                auto q=a;
+                switch(i){
+                case 0:q.scene++;break;case 1:q.revision++;break;case 2:q.seat=4;break;case 3:q.source.x=4096;break;
+                case 4:q.source.y=4096;break;case 5:q.source.token++;break;case 6:q.source.key=8;break;
+                case 7:q.source.item=256;break;case 8:q.to=8;break;case 9:q.target=4;break;case 10:q.op=7;break;
+                }
+                CHECK(!drorder::proposed(v,q,out));
             }
         }
         // drnpc::Table per-NPC routing, latecomer state retention, Esc leave, and OK finish.
