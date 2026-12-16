@@ -1,5 +1,13 @@
 # Where we left off
 
+## P84 | Passenger count colours
+
+Use the existing guest occupancy counts for a white, spaced count and red INSIDE CAR text, changing the words to lime at full occupancy. Suppress an empty count. Keep USE TO GET IN separate. No wire change. The final road bench passed 60,692 checks, 100,000 malformed packets and 20,000 structured cases.
+
+Two muted local Rest Stop pairs at 25 ms each way confirmed the red and lime states. During the longer interval P2 died outside and spectated. P1 showed 1 / 1. During the shorter interval the host logged a single P2 exit and re-entry 656 ms apart. Both screens showed 2 / 2, 1 / 2 and 2 / 2 again. P2 selected LET'S BOOGIE first and had FLOOR IT after reboarding. Five isolated taps reached the host without a committed departure. See the private P84 regroup report.
+
+Next exercise sustained guest drive input with P1 outside and aboard, a Stay vote and a reconnect during the warning. Review the unpaired road label and spectator vehicle lighting. Repeat production and package checks on the final source. Keep four seats on hold until the historical startup failure is understood. No release.
+
 ## P84 | Initial guest car action
 
 While the survivor stays in the arrival car, preserve the initial LET'S BOOGIE option in the guest menu after the drive-in animation ends. Only the guest interaction hint changes. Actual motion, camera, boarding, departure gates and Protocol 84 are unchanged. A later boarding starts with the ordinary driving options.

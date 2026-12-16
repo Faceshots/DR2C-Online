@@ -497,7 +497,11 @@ inline bool valid_stamp(ActionStamp stamp,uint32_t tick,unsigned count,bool zomb
 }
 // Bystanders can board too. Count player seats against fielded crew owners,
 // and limit unseated riders to the number of fielded companions.
-struct CarOccupancy {unsigned boarded=0,total=0;};
+struct CarOccupancy {
+    unsigned boarded=0,total=0;
+    bool show_count()const{return boarded&&boarded<=total;}
+    bool full()const{return boarded&&boarded==total;}
+};
 inline CarOccupancy car_occupancy(const Actor *actors,unsigned n,uint8_t room,const CrewEntry (&roster)[8]){
     unsigned owners=0,riders=0,companions=0,others=0;
     CarOccupancy result;

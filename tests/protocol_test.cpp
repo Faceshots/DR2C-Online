@@ -3904,6 +3904,11 @@ int main(int argc,char **argv){
                  riders[i].kind=1;riders[i].seat=uint8_t(i);riders[i].pose=InVehicle;
              }
              riders[2].kind=4;riders[2].pose=InVehicle;
+             for(unsigned total=0;total<=8;++total)for(unsigned n=0;n<=9;++n){
+                 const CarOccupancy c{n,total};
+                 CHECK(c.show_count()==(n>0&&n<=total));
+                 CHECK(c.full()==(total>0&&n==total));
+             }
              auto count=[&]{return car_occupancy(riders,4,0,members);};
              CHECK(count().boarded==2&&count().total==2);
              riders[1].room=1;riders[3]=riders[0];

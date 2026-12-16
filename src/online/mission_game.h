@@ -4161,13 +4161,27 @@ static bool draw_mission_car_hint(const Interaction &hint,const Actor *actors,un
     const bool riding=in_vehicle(hero);
     if(!riding&&dx*dx+dy*dy>=40.f*40.f)return false;
     const CarOccupancy occupancy{hint.riders,hint.total};
-    if(occupancy.total){
-        char label[32];snprintf(label,sizeof(label),"%u/%u INSIDE CAR",occupancy.boarded,occupancy.total);
-        draw_context_hint(label,ox+x*scale,oy+(y-30.f)*scale,scale);
+    if(occupancy.show_count()){
+        // Match the native report: only the words change colour. Measure
+        // the entire line so both centred runs keep the normal space.
+        char count[24],line[40];
+        snprintf(count,sizeof(count),"%u / %u",occupancy.boarded,occupancy.total);
+        constexpr const char *words="INSIDE CAR";
+        snprintf(line,sizeof(line),"%s %s",count,words);
+        const float cx=ox+x*scale,cy=oy+(y-30.f)*scale;
+        set_position(cx,cy,scale);
+        auto width=[](const char *s){return FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,s);};
+        const float total=width(line),left=width(count),right=width(words);
+        draw_context_hint(count,cx-(total-left)*.5f,cy,scale);
+        set_position(cx+(total-right)*.5f,cy,scale);
+        if(occupancy.full())FN(0x409d20,void,float,float,float,float)(.8f,1.f,.3f,1.f);
+        else FN(0x409d20,void,float,float,float,float)(1.f,.3f,.4f,1.f);
+        FN(0x474b80,void,const char*,int)(words,1);
+        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
     }
     const bool boarding=!riding&&hint.board;
     if(boarding)draw_context_hint("USE TO GET IN",ox+x*scale,oy+(y-38.f)*scale,scale);
-    return occupancy.total||boarding;
+    return occupancy.show_count()||boarding;
 }
 static void draw_local_exit(int edge,DrawPosition hero,float ox,float oy,float scale,bool car_hint,uint32_t tick){
     if(edge<0)return;
