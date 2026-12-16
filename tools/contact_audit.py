@@ -10,10 +10,10 @@ def analyze(lines):
     counts = collections.defaultdict(collections.Counter)
     ignored = 0
     for line in lines:
-        if not line.startswith(('QAcontact,', 'QAapply,', 'D,')):
+        if not line.startswith(('QAcontact,', 'QAdead,', 'QAapply,', 'D,')):
             continue
         tag, *fields = line.rstrip().split(',')
-        if len(fields) != {'QAcontact': 12, 'QAapply': 10, 'D': 14}[tag]:
+        if len(fields) != {'QAcontact': 12, 'QAdead': 12, 'QAapply': 10, 'D': 14}[tag]:
             raise ValueError('Incomplete contact trace')
         at, epoch, tick, room, seat, mode, source, serial, target, life, *tail = map(int, fields)
         if not serial or not life or not epoch or seat not in range(1, 5) or mode not in range(3):
@@ -49,7 +49,19 @@ def analyze(lines):
         if apply and not any(t >= min(apply) for t, _ in callbacks):
             bucket['apply_without_later_damage_call'] += 1
         if callbacks and not probes:
-            bucket['no_probe_evidence'] += 1
+            # A contact with an already dead target never earns coverage
+            # for a living one, even when the native code calls damage.
+            dead = [t for t, tag, _ in rows if tag == 'QAdead']
+            if dead and all(min(dead) <= t and v[1] <= 0 for t, v in callbacks):
+                bucket['dead_probe_only'] += 1
+            else:
+                bucket['no_probe_evidence'] += 1
+                if all(v[1] <= 0 for _, v in callbacks):
+                    bucket['unprobed_dead'] += 1
+                elif all(v[0] == 0 for _, v in callbacks):
+                    bucket['unprobed_zero_request'] += 1
+                else:
+                    bucket['unprobed_live_request'] += 1
         positives = 0
         for _, (amount, old, new, valid) in callbacks:
             if amount == 0:

@@ -330,7 +330,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==85);
+        CHECK(Version==86);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3629,9 +3629,21 @@ int main(int argc,char **argv){
             {auto sign=line;
              for(unsigned i=128;i<=255;i++){
                  const char glyph=char(i);
-                 CHECK(bool(drfloat::copy_text(sign,&glyph,1))==(i>=0xb6&&i<=0xbc));
-                 CHECK(drfloat::valid(sign)==(i>=0xb6&&i<=0xbc));
+                 const bool allowed=(i>=0xb6&&i<=0xbc)||i==0xe7;
+                 CHECK(bool(drfloat::copy_text(sign,&glyph,1))==allowed);
+                 CHECK(drfloat::valid(sign)==allowed);
              }
+             const char skull[]={char(0xe7),'+','3'};
+             CHECK(!drfloat::trader_label(skull,1)&&!drfloat::loot_count(skull,3));
+             CHECK(drfloat::copy_text(sign,skull,1)==1&&drfloat::valid(sign));
+             CHECK(uint8_t(sign.text[0])==0xe7&&sign.text[1]==0);
+             sign.instant=1;
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[1]='+';CHECK(!drfloat::valid(sign));
+             sign.length=3;sign.text[2]='3';CHECK(!drfloat::valid(sign));
+             sign.length=2;sign.text[2]=0;sign.text[1]=char(0xe7);CHECK(!drfloat::valid(sign));
+             sign.text[0]='X';CHECK(!drfloat::valid(sign));
+             CHECK(drfloat::copy_text(sign,skull,3)==2&&!memcmp(sign.text,"+3",2));
              const char fuel[]={char(0xf0),char(0xb9),' ',char(0xf2),'+','1','3'};
              CHECK(drfloat::copy_text(sign,fuel,sizeof(fuel))==5&&drfloat::valid(sign));
              CHECK(uint8_t(sign.text[0])==0xb9&&!memcmp(sign.text+1," +13",4));
@@ -5496,7 +5508,7 @@ int main(int argc,char **argv){
         CHECK(size==HeaderBytes+sizeof(table)&&decode(bytes,size,packet)&&packet.stream==2);
         CHECK(!host.accept(packet)&&guest.accept(packet)&&!guest.accept(packet));
         CHECK(!decode(bytes,size-1,packet));
-        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,76u,77u,unsigned(Version)+1u}){
+        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,76u,77u,78u,79u,80u,81u,82u,83u,84u,85u,unsigned(Version)+1u}){
             bytes[4]=uint8_t(incompatible);
             CHECK(!decode(bytes,size,packet));
         }

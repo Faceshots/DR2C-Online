@@ -1,5 +1,15 @@
 # Where we left off
 
+## P86 | Guest death skulls and contact evidence
+
+All players need Protocol 86. The native death report uses a single 0xE7 glyph. The old floating-text filter discarded it. Preserve the exact label, reject combinations with counts or other text and keep the existing room, generation, size and transport checks. Muted two-seat bench runs matched 9/9 skull events at the trader camp and 34/34 at the Rest Stop through host queue, guest receipt and draw. Paired trader frames show the skull on both screens. These events include repeat labels.
+
+In a fake Steam bench with animation logging, enable DRTC_TEST_LOOK_LOG on both copies. Run python tools/look_audit.py HOST_CSV GUEST_CSV SEAT with the assigned guest number on the same machine. All 1,265 time-matched appearance samples from these two sessions agreed on parts and tints. This checks character inputs. Still isolate loose headwear and compare final pixels during death and spectator changes.
+
+Contact tracing now records known queries even outside rewind eligibility and separates already-dead targets. No change to live damage decisions. Four earlier unpaired damage records involved dead targets and one requested zero damage. In a five-minute four-seat crowd run on P85, 58 of 59 selections reached a damage callback. A wall was closer on the remaining swing. Check obstruction in a controlled replay before changing hit behaviour. No simultaneous 50 ms four-client gap recurred. A repeat reconnect during LEAVING retained the ballot and resumed all three guest inputs after the vote closed. A covered camera still needs separate evidence.
+
+Keep the incident capture on recurrence, with four-player testing open. Next compare the final shaded surfaces and detached hats, exercise independent garage and sewer routes, and verify physical controls, audio and real Steam Cloud switching before a stable release.
+
 ## P85 | Guest scenery, four seats and input evidence
 
 Keep testing locally. Protocol and Steam transport unchanged. The guest now draws the native displaced silhouette before coloured scenery, preserves tint for non-ember props and lights uncentred floor items per corner. In the trader camp, 18 paired scenery identities matched on sampled shadow colour and alpha. The guest projection was also sampling rotated props in the opposite direction. Use python tools/shade_audit.py with host and guest animation CSVs and optional start and stop times in microseconds to compare the same view. A garage replay with P1 spectating P2 matched RGBA on 1,335 aligned shadow samples and averaged 0.171/255 absolute RGB error on 1,470 surface samples. These are submitted colours, not final pixels. In the fake Steam bench enable DRTC_TEST_ANIM_LOG and DRTC_TEST_SHADE_LOG on both copies. QAshade S/T is the host/guest shadow pair and H/G is the colour pair. Match epoch, room, object, generation and sprite. Discard earlier traces that conflated the two passes.

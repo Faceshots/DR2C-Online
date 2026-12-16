@@ -1742,34 +1742,46 @@ struct QueryHealth {
     unsigned count=0;
     QueryHealth *parent;
     static inline QueryHealth *active_query=nullptr;
-    QueryHealth():parent(active_query){
-        static const bool enabled=getenv("DRTC_TEST_HIT_LOG")!=nullptr;
-        active_query=enabled&&query.seat&&animlog::enabled()?this:nullptr;
+    uint8_t room=0;
+    bool shot=false;
+    // Audit live native queries even when rewind is unavailable (e.g.
+    // immediately after a reconnect). Never make an ineligible query rewind.
+    QueryHealth(uint8_t *source,uintptr_t callback,bool area):parent(active_query){
+        active_query=nullptr;
+        shot=area||callback==0x4bd9f0;
+        const bool known=area?callback==0x4bd7a0:
+            (shot||callback==0x459d90||callback==0x459ef0);
+        if(!known||!source||!audit::enabled())return;
+        room=source[4];
+        active_query=this;
     }
     static void record(uint8_t *z,bool historical){
         auto *q=active_query;
-        if(!q||!z||z[2]!=2||z[4]!=query.room||q->count>=Capacity)return;
+        if(!q||!z||z[2]!=2||z[4]!=q->room||q->count>=Capacity)return;
         const unsigned id=field(z,0);
-        if(!id||id>Capacity||thing(id)!=z||*(int*)(z+0x254)<=0)return;
+        if(!id||id>Capacity||thing(id)!=z)return;
         for(unsigned i=0;i<q->count;i++)if(q->samples[i].id==id)return;
         q->samples[q->count++]={id,life[id],*(int*)(z+0x254),historical};
     }
     void finish(uint8_t *source,uintptr_t callback){
         active_query=parent;
         if(!count)return;
-        const auto origin=audit::source(source,query.shot);
-        const unsigned mode=callback==0x4bd7a0?2u:unsigned(query.shot);
+        const auto origin=audit::source(source,shot);
+        const unsigned mode=callback==0x4bd7a0?2u:unsigned(shot);
         const unsigned selected=mode==2?0u:field(source,0x118);
         for(unsigned i=0;i<count;++i){
             const auto &v=samples[i];
             if(origin.seat&&origin.serial)
                 if(auto *f=animlog::open(save_dir))
-                    fprintf(f,"QAcontact,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                    fprintf(f,"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                            v.hp<=0?"QAdead":"QAcontact",
                             (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
-                            unsigned(query.room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
+                            unsigned(room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
                             selected,unsigned(v.historical));
+            // Keep the historical HP metric limited to eligible, living targets.
+            if(v.hp<=0||!query.seat)continue;
             auto t=thing(v.id);
-            const bool valid=field(t,0)==v.id&&t[2]==2&&t[4]==query.room&&life[v.id]==v.generation;
+            const bool valid=field(t,0)==v.id&&t[2]==2&&t[4]==room&&life[v.id]==v.generation;
             if(!valid){animlog::event(animlog::open(save_dir),monotonic_us(),"hp-unresolved",v.id,query.shot,v.historical);continue;}
             const char *tag=query.shot?(v.historical?"hp-shot-rewind":"hp-shot"):(v.historical?"hp-swing-rewind":"hp-swing");
             animlog::event(animlog::open(save_dir),monotonic_us(),tag,v.id,v.hp,*(int*)(t+0x254));
@@ -1800,7 +1812,7 @@ static int nearby(float x,float y,uintptr_t callback,uint8_t *source){
     const Query old=query;
     query=(callback==0x459d90||callback==0x459ef0||callback==0x4bd9f0)?context(source,callback==0x4bd9f0):Query{};
 #ifdef DRTC_ROAD_BENCH
-    QueryHealth health;
+    QueryHealth health(source,callback,false);
 #endif
     const int result=FN(0x44d580,int,float,float,uintptr_t,uint8_t*)(x,y,callback,source);
 #ifdef DRTC_ROAD_BENCH
@@ -1812,7 +1824,7 @@ static int area(float x,float y,float range,uintptr_t callback,uint8_t *source){
     const Query old=query;
     query=callback==0x4bd7a0?context(source,true):Query{};
 #ifdef DRTC_ROAD_BENCH
-    QueryHealth health;
+    QueryHealth health(source,callback,true);
 #endif
     const int result=FN(0x44d6c0,int,float,float,float,uintptr_t,uint8_t*)(x,y,range,callback,source);
 #ifdef DRTC_ROAD_BENCH
@@ -1860,6 +1872,26 @@ static int overlap(float x,float y,float r,uint8_t *z){
 }
 }
 #ifdef DRTC_ROAD_BENCH
+// Sample numeric cosmetic inputs at the native character slot, including
+// the replica cache after seat-to-resident changes. Never log profile names.
+static void trace_look(char side,unsigned id,unsigned gen,unsigned room,uint8_t *ch){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_LOOK_LOG");
+    if(!enabled||!animlog::enabled()||!ch||!id||id>Capacity||field(ch,0x96))return;
+    static uint64_t next[Capacity+1];
+    const auto t=monotonic_us();
+    if(t<next[id])return;
+    next[id]=t+100000;
+    if(auto f=animlog::open(save_dir)){
+        fprintf(f,"QAlook,%c,%llu,%u,%u,%u,%u",side,(unsigned long long)t,
+                hosting?epoch:replica.shown.header.epoch,room,id,gen);
+        for(int offset=0xbe;offset<=0xca;offset+=2)fprintf(f,",%u",unsigned(field(ch,offset)));
+        for(int offset=220;offset<268;offset+=4){
+            const float component=*(float*)(ch+offset);
+            fprintf(f,",%d",std::isfinite(component)?int(std::clamp(component,0.f,1.f)*255.f+.5f):-1);
+        }
+        fputc('\n',f);
+    }
+}
 // Compare submitted vertex colours, not screenshots of different camera
 // positions. No actor, camera or renderer state is modified by the observer.
 static void shade_trace(char side,unsigned id,unsigned generation,unsigned room,int sprite,
@@ -2133,6 +2165,9 @@ static int collect(){
             if(seat<0)seat=dead_seat(t); // a dead player a view still follows (the death fade)
             auto c=FN(0x428ae0,uint8_t*,int)(ch);
             a.kind=seat>=0?1:4;a.seat=seat>=0?seat:0;a.step=std::min<unsigned>(2,t[0x152]);
+#ifdef DRTC_ROAD_BENCH
+            trace_look('H',id,a.generation,t[4],c);
+#endif
             a.weapon=actor_equipped_weapon(t);
             a.aim_angle=encode_actor_aim(t);
             a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
@@ -2915,6 +2950,10 @@ static void send_floats(){
             auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
             if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
             peer.lines.add(m,now);
+#ifdef DRTC_ROAD_BENCH
+            if(drfloat::death_label(m.text,m.length)&&animlog::enabled())
+                animlog::event(animlog::open(save_dir),monotonic_us(),"skull-queued",m.id,m.generation,seat+1);
+#endif
         }
     }
     // Protocol 45: the pain glyphs thrown since, each to the guests in its room.
@@ -5487,6 +5526,10 @@ static void receive(const drfloat::Text &t){
     if(!slot)for(auto &l:labels)if(!l.live){slot=&l;break;}
     if(!slot){slot=&labels[0];for(auto &l:labels)if(l.start<slot->start)slot=&l;}
     *slot={t,now_tick(),true};
+#ifdef DRTC_ROAD_BENCH
+    if(drfloat::death_label(t.text,t.length)&&animlog::enabled())
+        animlog::event(animlog::open(save_dir),monotonic_us(),"skull-received",t.id,t.generation,t.duration);
+#endif
 }
 // The sprite origin and ground position for each actor on this frame.
 static void place(uint32_t epoch,const Actor &a,float x,float y,float feet){
@@ -5503,6 +5546,10 @@ static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
         const float rgb[3]={l.t.rgb[0]/255.f,l.t.rgb[1]/255.f,l.t.rgb[2]/255.f};
         char text[drfloat::MaxText+1];memcpy(text,l.t.text,l.t.length);text[l.t.length]=0;
         draw_float_text(text,drfloat::shown(l.t,age),w.x,w.y-float(l.t.lift)-drfloat::rise(int(l.t.duration-age)),rgb,ox,oy,scale);
+#ifdef DRTC_ROAD_BENCH
+        if(drfloat::death_label(l.t.text,l.t.length)&&animlog::enabled())
+            animlog::event(animlog::open(save_dir),monotonic_us(),"skull-drawn",l.t.id,l.t.generation,age);
+#endif
     }
     for(auto &t:thrown){
         if(!t.live)continue;
@@ -5541,7 +5588,15 @@ static void place_smoke_sources(uint32_t epoch,uint8_t room){
 // ticks * (1 + character +0x13c) * 5, twice as fast when tired, plus 123 * the thing's own word +0x7c) and the skin
 // colour (_human_skin_colour 0x45c898). A guest never runs the update, so the counter stands still and every
 // survivor's breathing froze: the guest draws them on its own 60 Hz clock instead, and puts the counter back.
-static void draw_human_model(uint8_t *model,int id){
+static void draw_human_model(uint8_t *model,int id,unsigned generation,unsigned room){
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_LOOK_LOG")){
+        const auto index=*(int*)(model+0x148);
+        if(index>=1&&index<=255)trace_look('G',id,generation,room,FN(0x428ae0,uint8_t*,int)(index));
+    }
+#else
+    (void)generation;(void)room;
+#endif
     auto &ticks=*(uint32_t*)0x7cba40;const uint32_t saved=ticks;
     ticks=guest_tick();
     if(animlog::enabled()) // tests only: the breathing this draw uses, and the counter it would have read
@@ -6418,7 +6473,7 @@ static void render(){
                     key.room=a.room;key.kind=a.kind;key.seat=a.seat;key.upper=a.upper;key.foot=a.upper?a.aim_angle:0;
                     if(!a.upper)key.look=a.kind==4?look.look:(appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character);
                     *(int*)(model+0x148)=acquire_human_cache_slot(key);
-                    draw_human_model(model,a.id);
+                    draw_human_model(model,a.id,a.generation,a.room);
                 }else{
                     auto ch=FN(0x428ae0,uint8_t*,int)(255);
                     uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
@@ -6428,7 +6483,7 @@ static void render(){
                     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
                     *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
                     *(int*)(model+0x148)=255;
-                    draw_human_model(model,a.id);memcpy(ch,original,sizeof(original));
+                    draw_human_model(model,a.id,a.generation,a.room);memcpy(ch,original,sizeof(original));
                 }
                 const auto &pa=predicted_attack;
                 if(!preview&&predict_own&&raw.kind==1&&a.id==hero->id&&!a.upper&&a.seat==local_slot()&&

@@ -20,6 +20,18 @@ class Contacts(unittest.TestCase):
         self.assertEqual(a['zero_request'], 1)
         self.assertFalse(a['repeat_positive_pairs'])
 
+    def test_dead_contact_does_not_hide_live_or_earlier_callbacks(self):
+        base = ',1,10,0,2,0,3,16,65,7'
+        for t, hp, expected in [(1, 0, 'dead_probe_only'), (3, 0, 'unprobed_dead'),
+                                (1, 2, 'unprobed_live_request')]:
+            lines = ['QAdead,'+str(t)+base+',65,0', 'D,2'+base+f',1,{hp},0,1']
+            a = analyze(lines)['by_seat']['P2-swing']
+            self.assertEqual(a[expected], 1)
+            self.assertFalse(a['selected_targets'])
+            self.assertFalse(a['contact_targets'])
+        a = analyze(['D,2'+base+',0,4,4,1'])['by_seat']['P2-swing']
+        self.assertEqual(a['unprobed_zero_request'], 1)
+
     def test_do_not_credit_invalid_or_unrelated_damage(self):
         base = ',1,10,0,2,0,3,16,65,7'
         trace = ['D,1'+base+',1,7,6,1', 'QAapply,2'+base,
