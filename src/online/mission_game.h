@@ -6716,8 +6716,16 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"input-arrive",v.epoch,uint32_t(packet.useq),seat);
 #endif
             p.input_useq=uint32_t(packet.useq); // acknowledged in PlayerMotion once a tick applies it
-            if(v.drive&&!held_back&&!stale&&!p.repairing_scene)car_menu_pick(seat,v.drive,true);
+            p.accelerator={};
+            if(v.drive&&!held_back&&!stale&&!p.repairing_scene){
+                const auto rider=survivor[seat];
+                const unsigned id=rider?field(rider,0x54):0;
+                if(id&&id<=Capacity)
+                    p.accelerator.receive(v.drive,p.input_at,epoch,id,life[id],character[seat]);
+                car_menu_pick(seat,v.drive,true);
+            }
         }else{
+            p.accelerator={};
             p.playback={};p.seen_delay_ms=0;p.door_tap={};
             uint8_t d[PressKinds];int wheel=0;
             p.input_counters.take(v,d,wheel);
@@ -7313,6 +7321,22 @@ static void mission_tick(){
         bool frozen=panel::freeze();
         if(!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing())
             departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
+        // car_menu_pick still validates native menu state, P1 and the per-tick
+        // action limit shared with reliable presses and immediate input samples.
+        for(int seat=1;seat<4;++seat){
+            auto &p=peers[seat-1];
+            if(!p.accelerator.car)continue;
+            const auto rider=survivor[seat];
+            const unsigned id=rider?field(rider,0x54):0;
+            const bool enabled=!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&
+                !npcdlg::host_viewing()&&!npcdlg::seat_viewing(seat)&&!(panel::view.opened&(1u<<seat))&&
+                p.connection&&p.session.phase==drnet::Phase::Ready&&p.has_view&&!p.input_barrier&&
+                !p.repairing_scene&&p.input.epoch==epoch&&p.mission_epoch==epoch&&
+                id&&id<=Capacity&&alive_on_team(character[seat])&&
+                driver_can_depart(character[0]!=0,survivor[0]&&field(survivor[0],0x54)==id);
+            if(p.accelerator.live(GetTickCount64(),epoch,id,id<=Capacity?life[id]:0,character[seat],enabled))
+                car_menu_pick(seat,2,true);
+        }
 #ifdef DRTC_ROAD_BENCH
         if(!frozen){bench_host_drive();test_trunk();}
 #endif

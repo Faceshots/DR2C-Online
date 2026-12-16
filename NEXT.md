@@ -1,5 +1,13 @@
 # Where we left off
 
+## P84 | Sustained guest acceleration under jitter
+
+The trader-camp car pilot put only P1 and P2 in the vehicle. All four copies correctly named both absent survivors and the guest Stay votes blocked departure. The corrected pilot starts everyone aboard at a Rest Stop. P1 gets out while P2 holds the driver action, then P1 returns. P3 and P4 remain passengers.
+
+Under 50 ms simulated RTT, 225 ms jitter per way and 5 percent loss, the previous host ran acceleration only as packets arrived. It took 18,891 ms from reboarding to driveout. The host now samples the most recent accelerator on native ticks with an 84 ms expiry. A release, stale input, interruption or change of mission, rider or vehicle clears the sample. Boarding, exit, ignition and horn are never repeated by this path. Existing live menu checks, the P1 requirement, Stay suppression and per-seat tick guard still apply. No protocol change. The same impairment profile and seed gave one departure 1,156 ms after reboarding. This is a paired observation, not a general latency bound. The bench build passed 60,727 native checks and both packet suites. 85 tooling tests passed.
+
+The next checks are release at the threshold, multiple drivers, short repeat gaps after Stay, interrupted input during rejoin and the remaining pilot cases. Stable stays on hold. Real Steam account and controller tests are still open.
+
 ## P84 | Guest lighting over walls and cars
 
 A guest terrain flush after layer 3 called the final batch renderer. That consumed film grain for the frame before objects and the top wall layer. Dark wrecks were about ten grayscale levels lower on three spectators at Yall-Mart. Use the intermediate batch mode for terrain. Apply native film grain once after the world with a temporary seed from the guest tick. Restore the original seed. This respects the game's effect setting and does not advance gameplay randomness.

@@ -3890,6 +3890,20 @@ int main(int argc,char **argv){
              CHECK(arrival.project(driving)==driving);
              arrival={};arrival.observe(12,2,-2);arrival.observe(12,0,-2);
              CHECK(arrival.project(driving)==driving);
+             DriveSample accelerator{};
+             auto holding=[&](uint64_t now){return accelerator.live(now,7,21,3,4,true);};
+             for(unsigned word:{0u,1u,3u,4u,255u}){
+                 accelerator.receive(word,100,7,21,3,4);CHECK(!holding(100));
+             }
+             auto pedal=[&](){accelerator.receive(2,100,7,21,3,4);};
+             pedal();CHECK(holding(100)&&holding(183)&&!holding(184)&&!holding(185));
+             pedal();CHECK(!holding(99)&&!holding(100));
+             pedal();accelerator.receive(0,101,7,21,3,4);CHECK(!holding(101));
+             pedal();CHECK(!accelerator.live(101,8,21,3,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,22,3,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,4,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,3,2,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,3,4,false)&&!holding(102));
              DepartureHold gate{};
              CHECK(!gate.suppress(7,0));
              gate.stay(7,1);

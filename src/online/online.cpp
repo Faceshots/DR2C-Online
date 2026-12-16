@@ -94,6 +94,7 @@ struct Peer {
     drnet::Rate rate{};
     drmission::Input input{};
     drmission::HostInputLatch latch{};
+    drmission::DriveSample accelerator{};
     drmission::InputPlayback playback{};
     unsigned seen_delay_ms=0;
     drnet::InputRate input_rate{};             // host: unreliable MissionInput limit

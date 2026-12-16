@@ -331,6 +331,25 @@ struct DepartureHold {
         last=tick;quiet=0;return true;
     }
 };
+// Local host state only. Bridge short delivery gaps for a held accelerator.
+// Never replay boarding, start, honk or exit. No queue or catch-up bursts.
+struct DriveSample {
+    uint64_t at=0;
+    uint32_t epoch=0,car=0,generation=0;
+    int character=0;
+    void receive(unsigned word,uint64_t now,uint32_t visit,unsigned id,uint32_t life,int rider){
+        *this={};
+        if(word==2&&visit&&id&&id<=Capacity&&rider)
+            *this={now,visit,id,life,rider};
+    }
+    bool live(uint64_t now,uint32_t visit,unsigned id,uint32_t life,int rider,bool enabled){
+        if(!enabled||!car||epoch!=visit||car!=id||generation!=life||character!=rider||
+           now<at||now-at>=84){
+            *this={};return false;
+        }
+        return true;
+    }
+};
 inline bool driver_can_depart(bool host_alive,bool host_aboard){
     return !host_alive||host_aboard;
 }
