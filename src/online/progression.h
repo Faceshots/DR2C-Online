@@ -40,7 +40,7 @@ static void join(){
 }
 static void compare(const Shop &remote){
     Shop own=local_shop();offer=remote;
-    bool warn=warnings()&&memcmp(&own,&offer,sizeof(Shop));
+    bool warn=rewards_allowed()&&warnings()&&memcmp(&own,&offer,sizeof(Shop));
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_TEST_CONFIRM_JOIN")&&getenv("DRTC_FAKE_STEAM"))warn=true;
 #endif
@@ -103,7 +103,7 @@ static const char *warning_label(){
 }
 static bool rewards_allowed(){
     eventvote::settings();
-    return GetPrivateProfileIntA("Progress","ReceiveRewards",1,eventvote::config)==1;
+    return GetPrivateProfileIntA("Progress","ReceiveRewards",0,eventvote::config)==1;
 }
 static constexpr int run_achievements=50;
 static bool shared_progress(const drnet::Packet &packet){

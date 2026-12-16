@@ -723,6 +723,16 @@ static uint8_t *dialogue_target(uint8_t *hero){
 }
 static void read_human_input(uint8_t *t){
     int seat=active&&hosting?seat_of(t):-1;
+#ifdef DRTC_ROAD_BENCH
+    if(seat>=0&&seat<4&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FUEL_LOG")){
+        static uint32_t visit[4];static int previous[4];
+        const int gas=FN(0x45c530,int,uint8_t*,int)(t,2);
+        if(visit[seat]!=epoch||previous[seat]!=gas){
+            char message[80];snprintf(message,sizeof(message),"test: fuel P%d epoch %u amount %d",seat+1,epoch,gas);
+            log_line(message);previous[seat]=gas;visit[seat]=epoch;
+        }
+    }
+#endif
     if(seat<1||!seats[seat].id){
         FN(0x45ea80,void,uint8_t*)(t);
 #ifdef DRTC_ROAD_BENCH
@@ -784,6 +794,10 @@ static void read_human_input(uint8_t *t){
 #endif
             }else{
                 p.eval_attack_seq=0;p.last_attack_ack=aseq;p.last_attack_accepted=false;
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "edge-filtered",((seat+1)<<8)|aseq,epoch,0);
+#endif
             }
         }
         if(ack){p.applied_direction=dir;p.applied_input=ack;}
@@ -804,6 +818,10 @@ static void read_human_input(uint8_t *t){
         p.pending_attack_ticks=0;
         if(uint8_t aseq=p.latch.consume_attack_seq()){
             p.eval_attack_seq=0;p.last_attack_ack=aseq;p.last_attack_accepted=false;
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "edge-inactive",((seat+1)<<8)|aseq,epoch,0);
+#endif
         }
         p.playback={};p.seen_delay_ms=0;p.latch.clear_presses(); // stale input (no packet for 350 ms) or this seat's menu is open
     }
@@ -2115,8 +2133,32 @@ static int collect(){
             const bool unseen=!(*(const float*)(t+0xcc)>0.f);
             if(unseen&&!(*(const int*)(t+0x68)>0))continue;
             a.kind=3;
+#ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_TEST_PROP_PATH")){
+                static uint32_t noted[Capacity+1];
+                if(noted[id]!=epoch){
+                    noted[id]=epoch;
+                    char line[225];
+                    const auto c=(const float*)(t+0xc0);
+                    snprintf(line,sizeof(line),"test: appearance %d sub %d role %d draw %d sprite %d rgba %.2f %.2f %.2f %.2f scale %.2f %.2f",
+                        id,t[3],int8_t(t[0x23a]),int(id==mission_car&&mission_car_epoch==epoch),field(t,0xd8),c[0],c[1],c[2],c[3],c[4],c[5]);
+                    log_line(line);
+                }
+            }
+#endif
             if(unseen){a.pose=FireOnly;a.facing=0;}else{
             a.visual=field(t,0xd8)&0x3fff;
+            // A car placed by a location script may never have carried a
+            // player. Its wheels are visual only, independent of admission.
+            const int cars=*(const int*)0x86c898;
+            const bool native_car=id==mission_car&&mission_car_epoch==epoch;
+            const bool parked=!native_car&&t[2]==3&&t[3]==3&&cars>0&&a.visual>=cars&&
+                (a.visual-cars)%6<4&&cars+(a.visual-cars)/6*6+5<limit;
+            if(t[3]!=4){
+                capture_prop_style(a,(const float*)(t+0xc0));
+                a.prop_flags=t[0x6f]!=0;
+                if(parked)a.prop_flags|=uint8_t((1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)))<<1);
+            }
             const int particles_base=*(const int*)0x86c88c;
             if(t[3]==4&&particles_base>0&&a.visual==particles_base+0xf){
                 // _thing_spawn_ember (0x452890) makes a world actor with unlit color (1, random green, .01).
@@ -2143,9 +2185,9 @@ static int collect(){
                 // Protocol 41: its weapon, for the guest's own pickup prompt (pickup.h), when _check_for_weapon
                 // would offer it: not held (byte 0x11), not taken (byte 0xe0), word 0x25e clear.
                 if(info&&w<=1025&&!t[0x11]&&!t[0xe0]&&!field(t,0x25e))a.weapon=uint16_t(w);
-            }else if(!(id==mission_car&&mission_car_epoch==epoch)){
+            }else if(!native_car){
                 const int base=a.visual;
-                if(t[2]==3)a.visual=item_sprite(base,int8_t(t[0xde]),int8_t(t[0xdf]),limit);
+                if(!parked&&t[2]==3)a.visual=item_sprite(base,int8_t(t[0xde]),int8_t(t[0xdf]),limit);
                 // Native _item_draw rotates about the physical origin, then takes its first
                 // sprite offset from the base frame. The plot applies the selected frame's offset.
                 float dx=*(const float*)(t+0x24c),dy=*(const float*)(t+0x250);
@@ -2166,7 +2208,7 @@ static int collect(){
                 if(melee||blocks)encode_hit_box(a,hw,hh);
                 if(blocks)a.pose=PropBlocker|(melee?0:PropNotMelee);
             }
-            if(id==mission_car&&mission_car_epoch==epoch){
+            if(native_car){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
                 // What its draw shakes it by (Protocol 33): angle, speed and the damage flash.
                 a.seat=encode_zombie_tilt(*(float*)(t+0x44));
@@ -2200,7 +2242,7 @@ static int collect(){
                 (unsigned long long)monotonic_us(),epoch,a.room,id,a.generation,a.action.serial,
                 host_actions[id].last,a.action.start,a.weapon);
 #endif
-        if(a.kind==3&&!a.step&&!a.pose&&t[2]==3&&t[3]!=2){
+        if(a.kind==3&&!a.step&&!a.pose&&!(a.prop_flags>>1)&&t[2]==3&&t[3]!=2){
             for(auto *owner:survivor){
                 if(!owner||owner[4]!=a.room||field(owner,0x200)!=a.id||field(owner,0x54))continue;
                 const unsigned parent=field(owner,0);
@@ -2672,6 +2714,7 @@ static void send_fx(){
                         std::abs(int(velocity.vx)-s.vx)<=1&&std::abs(int(velocity.vy)-s.vy)<=1;
                     skip=(fx::captured_seq&1)&&dt<=1&&(identical||
                          (steady&&s.mobile()&&s.kind!=drfx::Trail&&old.id==s.id&&old.flags==s.flags&&
+                          (!drfx::Emitters::fragment(s)||!memcmp(s.rgba,old.rgba,sizeof(s.rgba)))&&
                           old.kind==s.kind&&std::abs(int(s.x)-old.x)<=16&&std::abs(int(s.y)-old.y)<=16));
                     break;
                 }
@@ -2766,6 +2809,18 @@ static void send_floats(){
         if(timer<=0||t[4]>=200)continue;
         drfloat::Text m{};m.epoch=epoch;m.id=pe.id;m.generation=life[pe.id]?life[pe.id]:1;m.room=t[4];
         const char *s=*(const char**)(p+0xdc);
+#ifdef DRTC_ROAD_BENCH
+        if(s&&getenv("DRTC_TEST_NPC_LOG")&&*(int*)(p+0x70)>0&&*(int*)(p+0x70)<=3){
+            static bool seen[256]{};
+            const int len=*(int*)(p+0x70);
+            if(drfloat::trader_label(s,len)&&!seen[uint8_t(s[len-1])]){
+                seen[uint8_t(s[len-1])]=true;
+                char line[112];snprintf(line,sizeof(line),"test: short label %u length %d style %u icon %u timer %d",pe.id,len,
+                    uint8_t(s[0])>=128?uint8_t(s[0]):0,uint8_t(s[len-1])>=128||s[len-1]=='$'?uint8_t(s[len-1]):0,timer);
+                log_line(line);
+            }
+        }
+#endif
         if(!s||!drfloat::copy_text(m,s,unsigned(std::clamp(*(const int*)(p+0x70),0,200))))continue;
         m.instant=*(const int*)(p+0x68)?1:0;
         m.duration=uint16_t(std::min(timer,int(drfloat::MaxDuration)));
@@ -4010,9 +4065,9 @@ struct TileLightWindow {
 static TileLightWindow tile_lights;
 // The local sprite batch returns four vertices. Only RGB is replaced.
 // Preserve the native placement, UVs, alpha and the previous unlit fallback.
-static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees=0.f){
+static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees,const Actor &style){
     const auto &grid=tile_lights;
-    if(!grid.width||!grid.height||!grid.tint||!grid.tint->size){
+    if((style.prop_flags&1)||!grid.width||!grid.height||!grid.tint||!grid.tint->size){
         draw_sprite_placed(id,flip);return;
     }
     if(id<=0||id>=sprites())return;
@@ -4033,7 +4088,7 @@ static void draw_lit_prop(int id,int flip,DrawPosition at,float degrees=0.f){
         const auto *cell=grid.get(col,row);
         for(int c=0;c<3;++c){
             if(cell)rgb[c]+=drlight::corner_light(grid.prop_lights[cell-grid.cells],c,x/16.f-col,y/16.f-row);
-            quad[i*32+16+c]=uint8_t(255.f*std::clamp(rgb[c],0.f,1.f));
+            quad[i*32+16+c]=uint8_t((255-style.dim[c])*std::clamp(rgb[c],0.f,1.f));
         }
     }
 }
@@ -5889,12 +5944,16 @@ static void render(){
             set_position(ox+xy.x*scale,oy+visual_y*scale,scale);
             if(animlog::enabled()&&!preview&&a.kind==3&&a.item_turn&&items[k].z!=0.f)
                 animlog::event(animlog::open(save_dir),now_us,"item-height",a.id,a.z,int(std::lround((visual_y-xy.y)*4.f)));
-            if(tint){
+            if(tint&&!(a.prop_flags&1)){
                 float rgb[3];drlight::ambient_rgb(*tint,xy.x-light_cx,xy.y-light_cy,true,rgb);
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
                 if(fire_only(a))continue; // invisible on the host too: only its flames are drawn
+                if(a.size_x)FN(0x409d00,void,double)(scale*(1.+a.size_x/32.));
+                if(a.size_y)FN(0x409d10,void,double)(scale*(1.+a.size_y/32.));
+                auto colour=(float*)0x4d1110;
+                for(unsigned c=0;c<4;++c)colour[c]*=1.f-a.dim[c]/255.f;
                 if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop sprite the guest draws, once
                     static uint32_t seen[64];static int nseen;const uint32_t key=a.visual|(a.step?0x80000000u:0);
                     if(nseen<64&&std::find(seen,seen+nseen,key)==seen+nseen){seen[nseen++]=key;
@@ -5903,6 +5962,18 @@ static void render(){
                         char l[240];snprintf(l,sizeof(l),"test: guest prop %d visual %d step %d offset %d,%d at %.0f,%.0f cars_base %d wheel %d offset %d,%d pose %d angle %.0f",
                             a.id,a.visual,a.step,off(a.visual,0x14),off(a.visual,0x16),xy.x,xy.y,base,wheel,off(wheel,0x14),off(wheel,0x16),
                             a.pose,lying_angle(a));log_line(l);}
+                }
+                if(const unsigned parked=a.prop_flags>>1){
+                    // Native car origin is eight game pixels below the body
+                    // even while stationary. Both layers share the lift.
+                    const auto pose=car_shake(0.f,float(a.item_turn)*360.f/256.f,0,0.f);
+                    FN(0x409f60,void,double)(pose.lift);
+                    FN(0x409bb0,void,double)(pose.turn);
+                    const int base=*(int*)0x86c898;
+                    if(base>0&&a.visual>=base&&(a.visual-base)%6<4)
+                        draw_lit_prop(base+(a.visual-base)/6*6+4+int(parked)-1,a.facing,xy,pose.turn,a);
+                    draw_lit_prop(a.visual,a.facing,xy,pose.turn,a);
+                    continue;
                 }
                 if(a.step){
                     if(a.id==hints.interaction.car&&a.generation==hints.interaction.generation){
@@ -5933,10 +6004,10 @@ static void render(){
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
-                    if(base>0&&a.visual>=base)draw_lit_prop(base+(a.visual-base)/6*6+4+(wheel-1),a.facing,xy,shake.turn);
+                    if(base>0&&a.visual>=base)draw_lit_prop(base+(a.visual-base)/6*6+4+(wheel-1),a.facing,xy,shake.turn,a);
                     const float s2=car_speed(a)*car_speed(a);
                     FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
-                    draw_lit_prop(a.visual,a.facing,xy,shake.turn);continue;
+                    draw_lit_prop(a.visual,a.facing,xy,shake.turn,a);continue;
                 }
                 if(a.pose&LyingWeapon){
                     // _item_draw's floor weapon (0x46ebd0): turned, moved by the sprite's +0x16, then plotted
@@ -5980,7 +6051,7 @@ static void render(){
                     }
                 }else{
                     if(animlog::enabled()&&!preview)animlog::item(animlog::open(save_dir),now_us,s.header.epoch,a.room,a.id,a.generation,a.visual);
-                    draw_lit_prop(a.visual,a.facing,xy,float(a.item_turn)*360.f/256.f);
+                    draw_lit_prop(a.visual,a.facing,xy,float(a.item_turn)*360.f/256.f,a);
                 }
                 continue;
             }
@@ -6260,7 +6331,8 @@ static void render(){
         draw_smoke(ox,oy,scale);
         draw_fire(ox,oy,scale);
     }
-    draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
+    const bool death_weather=!hosting&&(state()==0x4d13f0||death_fade_at);
+    if(!death_weather)draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
     if(blood||(ready_preview&&!vote_showing()&&!panel::opened))pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     const bool car_hint=(blood||ready_preview)&&hint_car&&!hints.spectator&&!vote_showing()&&!panel::opened&&
@@ -6268,12 +6340,21 @@ static void render(){
     if((blood||ready_preview)&&!in_vehicle(*hero))draw_room_exit(hints,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
     // Guest simulation skips main_update_with_buttons, which normally rotates
     // the film grain seed. Use a local generator without advancing gameplay RNG.
-    // The native effect honours the player's setting and runs once per tick.
+    // The native effect honours the player's setting. Repeat draws use the same seed.
     if(!hosting&&!cover){
         auto &seed=*(uint32_t*)0x86dae4;
         const uint32_t saved=seed;
         drblood::Mrand local{guest_tick()};
         seed=local.next();
+        // Grain tiles inherit both axes, angle and RGB from the last sprite.
+        // The native tile counts are in logical pixels. Use the same
+        // window scale, independent of splash size or map camera zoom.
+        const float display_scale=*(const float*)0x4d14ac;
+        set_position(0,0,display_scale>0.f&&std::isfinite(display_scale)?display_scale:scale);
+        // The replica clears its viewport on every draw, including multiple
+        // draws in the same native tick. A fresh buffer needs its own pass.
+        auto &drawn=*(uint32_t*)0x86ca98;
+        if(drawn==guest_tick())drawn=guest_tick()-1;
         FN(0x47c0d0,void,void)();
         seed=saved;
     }
@@ -6310,6 +6391,8 @@ static void render(){
         glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
         glPopAttrib();
     }
+    // Native weather remains blue over the death tint and below the end panel.
+    if(death_weather)draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
     if(hosting||state()!=0x4d13f0){ // the HUD goes over the world (and its fade), not under the game-over screen
         draw_clock(s.header);
         draw_car_menu();
@@ -6708,7 +6791,12 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             }
             const uint8_t before_attack=p.input_counters.epoch==v.epoch?p.input_counters.presses[PressAttack]:0;
             p.latch.receive(v,p.input_counters,drop_mask,held_back,uint32_t(packet.useq),p.direction_sequence);
-            if(const uint8_t id=p.latch.take_dropped_attack()){p.eval_attack_seq=0;p.last_attack_ack=id;p.last_attack_accepted=false;}
+            if(const uint8_t id=p.latch.take_dropped_attack()){p.eval_attack_seq=0;p.last_attack_ack=id;p.last_attack_accepted=false;
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                    held_back?"edge-barrier":stale?"edge-stale":"edge-overflow",((seat+1)<<8)|id,epoch,0);
+#endif
+            }
             // Door taps and explicit attack edges need the direction from this packet.
             if(stale||held_back)p.playback={};
             else if(v.door.id||previous_door.id||v.presses[PressAttack]!=before_attack)
@@ -6745,6 +6833,13 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             p.input_counters.take(v,d,wheel);
             if(d[PressAttack]&&v.attack_seq){
                 p.eval_attack_seq=0;p.last_attack_ack=v.attack_seq;p.last_attack_accepted=false;
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "edge-blocked",((seat+1)<<8)|v.attack_seq,epoch,
+                (!active?1:0)|(!alive_on_team(character[seat])?2:0)|(!p.has_view?4:0)|
+                (v.epoch!=epoch?8:0)|(vote_showing()?16:0)|(!panel::in_mission()?32:0)|
+                ((panel::view.opened&(1u<<seat))?64:0)|(npcdlg::seat_viewing(seat)?128:0));
+#endif
                 if(vote_showing()&&v.epoch==epoch){
                     // A more recent blocked edge already supersedes the
                     // unpolled one. Never publish the older id afterward.
@@ -7270,6 +7365,10 @@ static void mission_tick(){
                 if(const auto press=p.latch.cancel_ballot_queue(p.input)){
                     p.pending_attack_ticks=0;
                     p.eval_attack_seq=0;p.last_attack_ack=press;p.last_attack_accepted=false;
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "edge-vote",((seat+1)<<8)|press,epoch,0);
+#endif
                     reply_to_ballot(p,seat,press,p.input_useq,true);
                 }
             }
@@ -7404,6 +7503,10 @@ static void mission_tick(){
                 // Two ticks without an input read: the survivor cannot attack now, so reject the presses.
                 if(++peers[i].pending_attack_ticks>=2){
                     peers[i].last_attack_ack=peers[i].latch.drop_attacks();
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "edge-unpolled",((i+2)<<8)|peers[i].last_attack_ack,epoch,0);
+#endif
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_VOTE_EDGE"))
                         animlog::event(animlog::open(save_dir),monotonic_us(),"vote-drop",
@@ -7679,6 +7782,10 @@ static void mission_tick(){
             }
             const bool attack_edge=gi.count(pressed,switch_requested,pending_weapon_steps);
             switch_requested=false;pending_weapon_steps=0;
+#ifdef DRTC_ROAD_BENCH
+            if(attack_edge&&animlog::enabled())animlog::event(animlog::open(save_dir),
+                monotonic_us(),"press-edge",gi.attack_seq,gi.epoch,0);
+#endif
             if(attack_edge&&replica_control()){
                 predicted_attack.next_seq=gi.attack_seq;
                 const auto &sh=replica.shown;

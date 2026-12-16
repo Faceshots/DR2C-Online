@@ -671,11 +671,16 @@ static void test_vote_clicks(){
     const char *spec=base_spec;
     bool summary=false;
 #ifdef DRTC_ROAD_BENCH
-    // A normal location requires the host to click the one-choice summary
-    // before any road HUD can be observed. Do not auto-answer other dialogs.
+    // In the campaign fixture P1 may be a spectator. Exercise an eligible
+    // guest's real button instead of clicking a disabled host confirmation.
     const char *summary_mode=getenv("DRTC_TEST_SUMMARY_OK");
-    summary=hosting&&getenv("DRTC_FAKE_STEAM")&&modal()&&
-        road_bench::summary_driver(summary_mode,ballot.count,(const char*)data());
+    if(summary_mode&&getenv("DRTC_FAKE_STEAM")&&modal()){
+        const bool guest_turn=!hosting&&displayed&&prompt.id&&!(prompt.members&1)&&
+            local_voter(prompt.members)&&prompt.mode==First&&prompt.count==1&&
+            !hold_since&&!run_ending&&road_bench::enabled(getenv("DRTC_TEST_NEXT_STOP"));
+        summary=hosting?local_voter(ballot.members)&&
+            road_bench::summary_driver(summary_mode,ballot.count,(const char*)data()):guest_turn;
+    }
     const auto mode=mission::bench_exit_case();
     if(modal()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")&&
        (hosting||mode!=road_bench::ExitCase::Default)){

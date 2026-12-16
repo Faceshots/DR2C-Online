@@ -7,7 +7,7 @@
 // reports, the weapon switched to, script reports ("CAR START!"). The host's game makes each a particle hung on the
 // thing (+0x88, update _game_update_float_text 0x446e50); guests get no particles from the world mirror, so the host
 // sends each one and the guest draws it over its replica of the thing the way 0x446e50 places it. Text only, from
-// the game's own lines: printable ASCII, bounded. The pickup prompt isn't sent (the guest works it out, pickup.h).
+// the game's own lines: bounded printable ASCII or a complete trader icon. The pickup prompt isn't sent (the guest works it out, pickup.h).
 namespace drfloat {
 constexpr unsigned MaxText=47,MaxDuration=600,Capacity=599;
 #pragma pack(push,1)
@@ -26,16 +26,46 @@ struct Text {
 #pragma pack(pop)
 static_assert(sizeof(Text)==66);
 inline bool printable(char c){return c>=0x20&&c<=0x7e;}
+// Only an entire trader label or a signed loot count may contain markup. Never accept
+// arbitrary control codes embedded in network text.
+inline bool trader_label(const char *s,unsigned n){
+    if(!s||!n||n>2)return false;
+    if(n==2&&uint8_t(s[0])==0xf2&&s[1]=='$')return true;
+    const uint8_t glyph=uint8_t(s[n-1]);
+    return n==1&&glyph>=0xb6&&glyph<=0xbc; // native loot windows, indices 1 through 7
+}
+// A single known icon followed by a signed decimal count. Never pass
+// through arbitrary formatting, chained icons or text escape sequences.
+inline bool loot_count(const char *s,unsigned n){
+    if(!s||n<3||n>10||!trader_label(s,1))return false;
+    unsigned i=s[1]==' '?2:1;
+    if((s[i]!='+'&&s[i]!='-')||++i==n)return false;
+    for(;i<n;++i)if(s[i]<'0'||s[i]>'9')return false;
+    return true;
+}
 inline bool valid(const Text &t){
     if(!t.epoch||!t.id||t.id>Capacity||!t.generation||t.room>=200||t.instant>1||!t.lift||t.lift>64||
        !t.duration||t.duration>MaxDuration||!t.length||t.length>MaxText)return false;
-    for(unsigned i=0;i<MaxText;i++)if(i<t.length?!printable(t.text[i]):t.text[i]!=0)return false;
+    const bool trader=trader_label(t.text,t.length)||loot_count(t.text,t.length);
+    for(unsigned i=0;i<MaxText;i++)if(i<t.length?(!trader&&!printable(t.text[i])):t.text[i]!=0)return false;
     return true;
 }
-// The host's line as sent: non-printable bytes (the game's colour and glyph codes) dropped, cut at MaxText.
+// Keep exact trader labels. Normalize coloured pickup counts to an icon and ASCII.
 inline uint8_t copy_text(Text &t,const char *s,unsigned limit){
     unsigned n=0;
-    for(unsigned i=0;s&&i<limit&&s[i]&&n<MaxText;i++)if(printable(s[i]))t.text[n++]=s[i];
+    if(trader_label(s,limit)){memcpy(t.text,s,limit);n=limit;}
+    else{
+        char icon=0;
+        for(unsigned i=0;s&&i<limit&&s[i]&&n<MaxText;i++){
+            if(!n&&!icon&&trader_label(s+i,1))icon=s[i];
+            else if(printable(s[i]))t.text[n++]=s[i];
+        }
+        if(icon&&n<10){
+            char label[10]={icon};
+            memcpy(label+1,t.text,n);
+            if(loot_count(label,n+1)){++n;memcpy(t.text,label,n);}
+        }
+    }
     for(unsigned i=n;i<MaxText;i++)t.text[i]=0;
     t.length=uint8_t(n);return t.length;
 }

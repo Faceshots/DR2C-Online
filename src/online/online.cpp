@@ -293,7 +293,11 @@ static bool joinable(bool value){
 }
 
 
+#include "private_status.h"
 static void log_line(const char *text){
+    if(!text)return;
+    // Keep UI messages intact. Never persist invite payloads or Windows paths.
+    if(private_status(text))text="[private status omitted]";
     char path[MAX_PATH];snprintf(path,sizeof(path),"%s\\online.log",save_dir);
     FILE *f=fopen(path,"a");if(f){fprintf(f,"%llu %s\n",(unsigned long long)GetTickCount64(),text);fclose(f);}
 }

@@ -5,10 +5,21 @@ static void icon(int item,float x,float y,float scale,float alpha){
     if(!def)return;
     int id=*(const int*)(def+0x5c);
     if(id<=0||id>=mission::sprites())return;
+    const auto *atlas=*(uint8_t**)0x86ca3c;
+    if(!atlas)return;
+    const auto *sprite=atlas+32*id;
+    if(!*(void*const*)(sprite+0x1c))return;
+    // Match the native Equip icon transform and atlas pivot (0x4b5b24).
+    uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
     mission::set_position(x,y,scale);
-    FN(0x409c60,void,double)(-90.);
+    FN(0x409bb0,void,double)(90.);
+    FN(0x409f60,void,double)(double(*(const int16_t*)(sprite+0x16)));
+    FN(0x409d20,void,float,float,float,float)(0,0,0,alpha);
+    mission::draw_sprite_placed(id,0);
+    FN(0x409f10,void,double,double)(-1.,-1.);
     FN(0x409d20,void,float,float,float,float)(1,1,1,alpha);
-    mission::draw_sprite(id,0);
+    mission::draw_sprite_placed(id,0);
+    memcpy((void*)0x4d10c0,saved,sizeof(saved));
 }
 static void pip(int seat,float x,float y,float s){
     if(unsigned(seat)>=4)return;

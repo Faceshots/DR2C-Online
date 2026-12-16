@@ -13,6 +13,7 @@
 #include "../src/online/hiccup.h"
 #include "../src/online/line_vary.h"
 #include "../src/online/invite_code_format.h"
+#include "../src/online/private_status.h"
 #include "../src/online/title_exit.h"
 #include "../src/online/vote_paint_math.h"
 #include "../src/online/vote_splat_sfx.h"
@@ -301,7 +302,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==84);
+        CHECK(Version==85);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3590,6 +3591,25 @@ int main(int argc,char **argv){
             line.rgb[0]=255;CHECK(drfloat::copy_text(line,"BUAF!\x01",10)==5&&!memcmp(line.text,"BUAF!",5));
             CHECK(drfloat::valid(line));
             CHECK(test_effect(Type::FloatText,line)==0);
+            {auto sign=line;
+             for(unsigned i=128;i<=255;i++){
+                 const char glyph=char(i);
+                 CHECK(bool(drfloat::copy_text(sign,&glyph,1))==(i>=0xb6&&i<=0xbc));
+                 CHECK(drfloat::valid(sign)==(i>=0xb6&&i<=0xbc));
+             }
+             const char fuel[]={char(0xf0),char(0xb9),' ',char(0xf2),'+','1','3'};
+             CHECK(drfloat::copy_text(sign,fuel,sizeof(fuel))==5&&drfloat::valid(sign));
+             CHECK(uint8_t(sign.text[0])==0xb9&&!memcmp(sign.text+1," +13",4));
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[4]=char(0xf0);CHECK(!drfloat::valid(sign));
+             sign.text[4]='3';sign.text[2]=' ';CHECK(!drfloat::valid(sign));
+             sign.text[2]='-';sign.length=3;sign.text[3]=sign.text[4]=0;CHECK(!drfloat::valid(sign));
+             const char money[]={char(0xf2),'$'};
+             CHECK(drfloat::copy_text(sign,money,2)==2&&drfloat::valid(sign));
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[2]='X';CHECK(!drfloat::valid(sign));
+             sign.length=3;CHECK(!drfloat::valid(sign));
+             sign.text[2]=0;sign.length=2;sign.text[1]='!';CHECK(!drfloat::valid(sign));}
             {auto b=line;b.id=0;CHECK(!drfloat::valid(b));b.id=600;CHECK(!drfloat::valid(b));}
             {auto b=line;b.generation=0;CHECK(!drfloat::valid(b));}
             {auto b=line;b.room=200;CHECK(!drfloat::valid(b));}
@@ -4083,7 +4103,20 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==65&&sizeof(Actors)==525);
+            CHECK(sizeof(Actor)==72&&sizeof(Actors)==581);
+            {Actor prop{};prop.kind=3;
+             float style[6]={.8f,.25f,1.f,.5f,1.f,.5f};
+             capture_prop_style(prop,style);
+             CHECK(prop_style_valid(prop)&&prop.dim[0]==51&&prop.dim[1]==191&&prop.dim[2]==0&&prop.dim[3]==127);
+             CHECK(prop.size_x==0&&prop.size_y==-16);
+             prop.kind=1;CHECK(!prop_style_valid(prop));
+             prop.kind=3;prop.size_x=-32;CHECK(!prop_style_valid(prop));
+             prop.size_x=97;CHECK(!prop_style_valid(prop));
+             prop={};prop.prop_flags=1;CHECK(!prop_style_valid(prop));
+             prop.kind=3;CHECK(prop_style_valid(prop));
+             prop.prop_flags=5;CHECK(prop_style_valid(prop));
+             prop.step=1;CHECK(!prop_style_valid(prop));prop.step=0;
+             prop.prop_flags=6;CHECK(!prop_style_valid(prop));}
             {
                 Actor chair{},parent{};chair.kind=3;chair.id=6;chair.carrier=1;chair.carrier_generation=33;
                 parent.kind=1;parent.id=1;parent.generation=33;
@@ -4956,6 +4989,23 @@ int main(int argc,char **argv){
                 pool.advance(8,4,nullptr,1038,1048,180);CHECK(!pool.count);
                 pool.advance(8,4,nullptr,1052,1052);CHECK(!pool.count);
                 pool.advance(8,5,frame,1052,1052);CHECK(!pool.count);
+                for(auto kind:{drfx::Gib,drfx::Debris}){
+                    drfx::Buffer fragments{};
+                    burst.sprites[0].kind=kind;burst.sprites[0].rgba[3]=119;
+                    fragments.push(burst,2000);
+                    pool.advance(8,4,fragments.sample(8,4,2000,2000),2000,2000);
+                    auto opacity=[&](unsigned at){
+                        int alpha=-1;
+                        pool.advance(8,4,nullptr,at,at+8,300);
+                        pool.render(at,1,[&](auto &v,auto &,unsigned){alpha=v.rgba[3];});
+                        return alpha;
+                    };
+                    CHECK(opacity(2033)==119&&opacity(2050)==119);
+                    CHECK(opacity(2060)==63&&opacity(2069)==-1);
+                    pool.reset();
+                    pool.advance(8,4,fragments.sample(8,4,2000,2000),2000,2000);
+                    pool.advance(8,5,nullptr,2020,2020);CHECK(!pool.count);
+                }
             }
             CHECK(!drfx::valid(f,bytes-1,16000));
             s.flags=0x40;CHECK(!drfx::valid(f,bytes,16000)); // reserved flag bit
@@ -5087,7 +5137,10 @@ int main(int argc,char **argv){
                 CHECK(drfx::playback_delay(150)==17);
                 CHECK(drfx::playback_delay(150,140)==12);
                 CHECK(drfx::playback_delay(150,180)==8);
-                CHECK(drfx::playback_delay(19,300)==2);
+                CHECK(drfx::playback_delay(19,300)==0);
+                CHECK(drfx::playback_delay(90,220)==4&&drfx::playback_delay(90,268)==0);
+                for(unsigned ms=1;ms<350;++ms)
+                    CHECK(drfx::playback_delay(90,ms)<=drfx::playback_delay(90,ms-1));
                 CHECK(drfx::playback_delay(17,180)==0);
                 const auto *v1=buf.sample(10,2,1016,1040);
                 CHECK(v1&&v1->count==2);
@@ -5924,6 +5977,8 @@ int main(int argc,char **argv){
         char code[48]{};
         const uint64_t sample_lobby=109775241000000001ULL;
         CHECK(drinvite::format_code(sample_lobby,"ABCDEF",code,sizeof(code)));
+        CHECK(private_status(code)&&private_status("test DrT-")&&private_status("path X:/temp"));
+        CHECK(private_status("local\\dir")&&!private_status("D")&&!private_status("connected"));
         uint64_t parsed_lobby=0;char parsed_secret[drinvite::MaxSecretLen+1]{};
         CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
         CHECK(parsed_lobby==sample_lobby&&!strcmp(parsed_secret,"ABCDEF"));
@@ -5977,17 +6032,17 @@ int main(int argc,char **argv){
         const auto bad=drexit::layout(0.f,427.f,2.f);
         CHECK(bad.box_w==0.f&&bad.box_h==0.f);
         const auto g640=drexit::layout(640.f,427.f,2.f);
-        CHECK(g640.sign_scale==1.4f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
+        CHECK(g640.sign_scale==1.5f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
         CHECK(g640.box_w>.08f&&g640.box_w<.25f&&g640.box_h>.06f&&g640.box_h<.20f);
         const auto g1080=drexit::layout(1920.f,1080.f,4.f);
         CHECK(g1080.box_x>.85f&&g1080.box_x<.98f&&g1080.box_y>.665f&&g1080.box_y<.85f);
         const auto g_ovr=drexit::layout(640.f,427.f,2.f,110.f);
-        CHECK(g_ovr.scene_y==136.f);
+        CHECK(g_ovr.scene_y==140.f);
         for(auto whs:{std::array<float,3>{640,427,2},{1024,576,2},{1280,720,3},{1920,1080,4},{3440,1440,5}}){
             const float w=whs[0],h=whs[1],native=whs[2],road=native*1.05f;
             const auto g=drexit::layout(w,h,native);
-            CHECK(std::abs(g.box_w*w-44.8f*road)<.001f);
-            CHECK(std::abs(g.box_h*h-30.8f*road)<.001f);
+            CHECK(std::abs(g.box_w*w-48.f*road)<.001f);
+            CHECK(std::abs(g.box_h*h-33.f*road)<.001f);
             CHECK(std::abs((1.f-g.box_x-g.box_w*.5f)*w-8.f*road)<.001f);
             CHECK(std::abs(g.box_y*h+drexit::board_offset*road-g.scene_y*road)<.001f);
             CHECK(g.box_x+g.box_w*drexit::hover_scale*.5f<1.f);

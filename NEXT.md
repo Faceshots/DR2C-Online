@@ -1,5 +1,15 @@
 # Where we left off
 
+## P85 | Guest rendering, effect timing and profile defaults
+
+Upgrade all players together. The 72-byte actor carries bounded prop colour, opacity, dimensions, shading mode and parked wheel state. Keep the location vehicle and its boarding authority separate from parked art. Preserve all seven native loot glyphs, the green trader label and signed pickup counts. Use the local display scale for grain, even on repeat draws. Keep rain above the death tint. Equip drag icons follow the native pivot. The title sign is slightly larger, four game pixels lower and has longer posts behind the moving foreground.
+
+Muted local test evidence spans multiple builds. P2 collected 13 then 7 fuel and reached 20. The new three-player campaign continued from a natural P1 death through summary, road and another playable location. Only living seats confirmed. The previous test driver had attempted the disabled P1 button. At simulated 300 ms RTT with jitter and loss, first displayed effects in the later combat sample had median receive-to-draw time of 0.36 ms. All 47 first displays over 200 ms were already late on receipt. All 192 guest presses reached evaluation. 49 had active cooldowns and 143 were accepted. 36 positive callbacks reduced health with no repeated positive action-target pair. Different maps limit timing comparisons.
+
+Persistent host grants and shop imports default off. Trusted guests can explicitly select ReceiveRewards=1 under [Progress] in config/multiplayer.ini. Omit private status lines from logs. Synthetic profile separation, owner-only replay and one-time legacy import checked locally.
+
+Hold stable and new four-player tests. Capture any recurrence of the historical compiler failures. Check white headwear, local prop shading, effect order at multiple frame caps, anti-flicker at different display scales, garage and sewer routes, ranged attribution for every guest, controller drags, interrupted install recovery and real Steam account changes. The archived crowd stall affected every process concurrently. Collect system timing before assigning cause.
+
 ## P84 | Repeatable indoor door pilot
 
 Two random openings gave zero traversals. The parking deck also blocked the walkers on wrecks. Start the doors scenario at the native House on the Road region with normal locks. This affects the test setup only. At 300 ms simulated RTT, 30 ms jitter each way and 5 percent loss, two four-seat runs recorded 436 and 122 crossings. In the second run, P3 reversed into the old room twice within 500 ms. A shared LEAVING vote interrupted one preview and spectator handoff interrupted the other. Neither lease expired. Keep those transitions and two view changes in the first run separate from generic lag rollbacks. Room effect and individual hit attribution remain open.

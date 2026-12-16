@@ -6,6 +6,8 @@
 
 The host runs the game; everyone else sees their own view of the same run, with their own camera and controls, so you can split up and explore different rooms.
 
+By default, joining another host leaves your permanent progress alone. To accept rewards and shop upgrades from a trusted host, add `ReceiveRewards=1` under `[Progress]` in `config/multiplayer.ini` before starting the game. The host decides which rewards you earned. Remove the setting to opt out again.
+
 ## Install (one click)
 
 1. **Close the game.**

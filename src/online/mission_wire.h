@@ -133,6 +133,13 @@ struct Actor {
     WeaponPose wield{};
     int16_t item_dx=0,item_dy=0; // local translation before the selected item sprite is plotted, quarter pixels
     uint8_t item_turn=0;
+    // P85. Presentation only. Inverse RGBA and signed deviations from
+    // unit scale keep the ordinary, unmodified actor all zero here.
+    uint8_t dim[4]{};
+    int8_t size_x=0,size_y=0;
+    // Bit zero bypasses the corner shader (thing +0x6f). Bits 1..2
+    // optionally select a parked wheel frame without setting vehicle state.
+    uint8_t prop_flags=0;
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
@@ -142,6 +149,18 @@ struct Actor {
     uint32_t carrier_generation=0;
     ActionStamp action{};
 };
+inline void capture_prop_style(Actor &a,const float *v){
+    for(unsigned c=0;c<4;++c)a.dim[c]=std::isfinite(v[c])?
+        uint8_t(255-std::lround(std::clamp(v[c],0.f,1.f)*255.f)):0;
+    auto size=[](float s){return int8_t(s>0&&std::isfinite(s)?
+        std::lround(std::clamp(s,.03125f,4.f)*32.f)-32:0);};
+    a.size_x=size(v[4]);a.size_y=size(v[5]);
+}
+inline bool prop_style_valid(const Actor &a){
+    if(!a.prop_flags&&!a.size_x&&!a.size_y&&!(a.dim[0]|a.dim[1]|a.dim[2]|a.dim[3]))return true;
+    if(a.prop_flags>5||((a.prop_flags>>1)&&(a.step||a.pose||a.carrier)))return false;
+    return a.kind==3&&a.size_x>=-31&&a.size_x<=96&&a.size_y>=-31&&a.size_y<=96;
+}
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
@@ -729,7 +748,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==187);
 static_assert(sizeof(ActorPose)==12&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+ActorMotionMax*12);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==65);
+static_assert(sizeof(Actor)==72);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -885,7 +904,7 @@ struct Receiver {
         for(int i=0;i<a.count;i++){
             const auto &v=a.values[i];
             const unsigned index=upserted_recv+i;
-            if(!valid_attachment(v))return false;
+            if(!valid_attachment(v)||!prop_style_valid(v))return false;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;

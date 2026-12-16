@@ -33,6 +33,9 @@ static void tick(){
     if(depth<1 || depth>20)return;
     const int parent=((int*)0x86db40)[depth-1];
     if(!road_state(parent))return;
+    // Only the host process can confirm the native deployment screen.
+    // A living guest may have made the road choice for a spectating host.
+    if(campaign&&!(living_seats()&1)&&state()==0x4d14fc)route.picked=true;
     auto &ballot=eventvote::ballot;
     if(eventvote::modal() && ballot.id && !eventvote::resolving && eventvote::pending_choice<0 &&
        (ballot.members&1) && eventvote::num(0x13e8)>=eventvote::num(0x13ec)){
