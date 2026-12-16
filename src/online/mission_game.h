@@ -6318,9 +6318,16 @@ static void mission_character(int seat,int id){
 // These comments travel only with the host's native save. The unmodified
 // loader ignores them; old saves fall back to the saved team's roster order.
 static const char *saved_owner(int seat){
-    static char line[64];
+    static char line[64+drtrunk::Length+2];
     if(!hosting||!party_active||!in_shared_run||seat<0||seat>=4||!seats[seat].id)return "";
     snprintf(line,sizeof(line),"// dr2c-seat %llu %d",(unsigned long long)seats[seat].id,mission::character[seat]);
+    if(seat==0){
+        drtrunk::Grid grid{};
+        memcpy(&grid,(const void*)0x9e2280,sizeof(grid));
+        const auto layout=drtrunk::encode(grid);
+        const size_t used=strlen(line);
+        if(*layout.text)snprintf(line+used,sizeof(line)-used,"\n%s",layout.text);
+    }
     return line;
 }
 static void resume_saved_run(const char *save){
@@ -6328,6 +6335,16 @@ static void resume_saved_run(const char *save){
     if(!hosting||!lobby_id||party_active||!save)return;
     // The loader owns the VM call stack. Read its borrowed string here and
     // activate the session from the next main-thread tick after it returns.
+    // The native save stores counts by item. Its loader has finished
+    // before the host hands us the local save string through op 53.
+    drtrunk::Grid grid{};
+    memcpy(&grid,(const void*)0x9e2280,sizeof(grid));
+    if(drtrunk::restore(save,grid)){
+        memcpy((void*)0x9e2280,&grid,sizeof(grid));
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TRUNK_LAYOUT"))log_line("test: restored trunk grid");
+#endif
+    }
     memset(saved_characters_by_seat,0,sizeof(saved_characters_by_seat));
     for(const char *line=save;line&&*line;){
         unsigned long long owner=0;int id=0,end=0;

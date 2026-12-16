@@ -1,6 +1,7 @@
 #include <array>
 #include "../src/online/protocol.h"
 #include "../src/online/light_governor.h"
+#include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
 #include "../src/online/own_prediction.h"
 #include "../src/online/action_feedback.h"
@@ -29,6 +30,42 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    {
+        using namespace drtrunk;
+        Grid want{};
+        want.slots[0]={94,1};want.slots[5]={95,3};want.slots[12]={94,1};want.slots[13]={43,2};
+        const auto note=encode(want);
+        CHECK(strlen(note.text)==Length);
+        std::string save=std::string("other data\r\n")+note.text+"\r\n// other comment";
+        Grid packed{{{43,2},{94,1},{94,1},{95,3}}};
+        auto g=packed;
+        CHECK(restore(save.c_str(),g)&&!memcmp(&g,&want,sizeof(g)));
+        CHECK(restore(note.text,g)&&!memcmp(&g,&want,sizeof(g)));
+        auto unchanged=[&](const std::string &text,Grid grid){
+            auto original=grid;
+            return !restore(text.c_str(),grid)&&!memcmp(&grid,&original,sizeof(grid));
+        };
+        CHECK(unchanged("// legacy",packed)&&unchanged(std::string("prefix ")+note.text,packed));
+        CHECK(unchanged(save+"\n"+note.text,packed));
+        CHECK(unchanged(std::string(note.text)+"x",packed));
+        for(unsigned n=0;n<Length;n++)CHECK(unchanged(std::string(note.text,n),packed));
+        for(unsigned i=Prefix;i<Length;i++){
+            auto bad=note;bad.text[i]='Q';CHECK(unchanged(bad.text,packed));
+        }
+        g=packed;g.slots[0].count=1;CHECK(unchanged(save,g));
+        g=packed;g.slots[2]={};CHECK(unchanged(save,g));
+        g=packed;g.slots[4]={95,1};CHECK(unchanged(save,g));
+        g=packed;g.slots[0]={1026,1};CHECK(!*encode(g).text);
+        g.slots[0]={0,1};CHECK(!*encode(g).text);
+        g.slots[0]={43,256};CHECK(!*encode(g).text);
+        for(int i=0;i<Slots;i++)g.slots[i]={1025-i,255-i};
+        auto full=encode(g);
+        for(int i=0;i<Slots;i++){
+            auto rotated=g;
+            std::rotate(rotated.slots,rotated.slots+i,rotated.slots+Slots);
+            CHECK(restore(full.text,rotated)&&!memcmp(&rotated,&g,sizeof(g)));
+        }
+    }
     {
         using Gate=road_bench::Admission;
         Gate cold{1000};

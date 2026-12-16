@@ -1,5 +1,13 @@
 # Where we left off
 
+## Protocol 78 | Shared Equip trunk
+
+The host adds a versioned comment to the existing shared checkpoint after the P1 seat record. On Continue, op 53 runs after the native loader. Restore the 14 usable trunk cells only if the loaded item and quantity records are exactly the same multiset as the hint. Preserve empty positions and whole stacks. Never touch cell 15 (Trash), character loadouts, solo saves or the network format. This follows the game's checkpoint schedule. It does not force an extra save when the player closes Equip.
+
+Review 40 used separate two-copy muted games for save and resume. The native Equip buttons moved a stack of two from position 2 to 9 and an item from 1 to 14. After Continue the next Equip screen and checkpoint had the same layout. Bench-only controls explicitly requested a native checkpoint for this comparison. These narrow cases did not exercise mission exit. Production passed 56,487 native checks and the malformed and structured packet suites.
+
+Do not release yet. Review the local QA safety report and four-player checklist first. Retain the four-player hold until the script loader failure has a demonstrated cause.
+
 ## Protocol 78 | Generated exits, reconnect and vehicle lighting
 
 Review 38 on the local rear-lamp branch includes b8c74da. No distribution. Keep four-player games on hold until the historical loader failure has a demonstrated cause. Preserve every profile, VM diagnostic, launch manifest and log before retrying any new fault. No evidence identifies another writer.

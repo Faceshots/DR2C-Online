@@ -47,6 +47,39 @@ static void tick(){
         return;
     }
     if(!route.equipment(state(),parent) || !qa_title_button("Equip"))return;
+    // A fresh, muted, disposable lobby only. Exercise the actual trunk
+    // button callbacks, including an empty destination and the last cell.
+    if(auto mode=getenv("DRTC_TEST_TRUNK_LAYOUT");mode&&getenv("DRTC_FAKE_STEAM")&&
+       getenv("DRTC_TEST_CLIPBOARD_FILE")&&(!strcmp(mode,"move")||!strcmp(mode,"inspect"))){
+        static uint64_t done;
+        if(!done){
+            auto cell=[](int n)->uint8_t*{
+                for(int i=0;i<*(int*)0x6ca2e0;i++){
+                    auto b=btn(i);
+                    if(*(uintptr_t*)(b+0xe4)==0x4b5940&&*(int*)(b+4)==n&&!b[0xbd]&&!b[0xbe])return b;
+                }
+                return nullptr;
+            };
+            auto trace=[](){
+                drtrunk::Grid g{};
+                memcpy(&g,(const void*)0x9e2280,sizeof(g));
+                auto hint=drtrunk::encode(g);
+                char msg[144];snprintf(msg,sizeof(msg),"test: equip grid %s",hint.text);log_line(msg);
+            };
+            trace();
+            if(!strcmp(mode,"move")){
+                for(int i=0;i<2;i++){
+                    int dst=i?8:13;
+                    if(!cell(i)||!cell(dst)){log_line("test: missing trunk button");break;}
+                    qa_title_click(cell(i));qa_title_click(cell(dst));
+                }
+                trace();
+                eval_local("filesave{ save-game-state }");
+            }
+            done=GetTickCount64();return;
+        }
+        if(GetTickCount64()-done<4000)return;
+    }
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto button=btn(i);
         if(button[0xbd] || button[0xbe])continue;

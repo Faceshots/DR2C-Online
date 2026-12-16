@@ -16,6 +16,7 @@
 #include <algorithm>
 #include "protocol.h"
 #include "light_governor.h"
+#include "trunk_layout.h"
 #include "line_vary.h"
 #include "local_presentation.h"
 #include "content.h"
