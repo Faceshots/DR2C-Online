@@ -2,9 +2,9 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
-## Team play and fair progression | Protocol 96
+## Team play and fair progression | Protocol 97
 
-This build needs Protocol 96 on all computers. See [Team controls](docs/team-journal.md) for host review, drop-in, the journal, team calls and solo play.
+This build needs Protocol 97 on all computers. See [Team controls](docs/team-journal.md) for host review, drop-in, the journal, team calls and solo play.
 
 The host chooses the world and the game mode. Guests can borrow the host's character options during the run. Guests never lend to each other. Borrowing leaves your Zombo Town purchases and statue progress alone. Check **Saved Survivors** for characters waiting on parts you can earn.
 
