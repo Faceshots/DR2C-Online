@@ -1,5 +1,7 @@
 # Development notes
 
+The call wheel now uses the game's cursor colors and current crew portrait. Its radial bevel follows the clickable wedge boundaries. The phrase picker, map and award screen use the stock blue fill and eight-piece frame. Use the independent gameplay renderer in journal_game.h for these panels so they never read the title screen's control tree. Keep the paper journal colors separate. This is a display change within Protocol 93.
+
 ## Field calls, campaign history and character awards | Protocol 93 draft
 
 See [Team controls](docs/team-journal.md). The wheel uses one pixel grid for rendering and hit testing. Greetings (1) and Taunt (0) open local lists in call_lines.h. Help (7) sends immediately. Middle mouse still pings a location. M shows visited rooms and nearby positions. The host checks each call against the sender's room and mission. Only the selected ID travels. Keep the phrase lists in sync on every client.
