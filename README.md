@@ -12,6 +12,8 @@ The host chooses the world and the game mode. Guests can borrow the host's chara
 
 Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.8.0. Each player needs their own Steam copy of the game.
 
+Use Steam Play as usual. To start from the Online Mod folder without a console flash, double-click the **Play Online** or **Play Vanilla** shortcut created by setup. The older batch files still work for troubleshooting.
+
 This release includes shared equipment and roster updates, trader and room lighting fixes, a reconnection countdown, safer code admission and optional Windows DEP. Only join hosts you trust. Codes expire after ten minutes. Severe jitter can still cause visible corrections.
 
 The player ZIP is the same production build as [Death Road Together](https://github.com/SicksSens3/death-road-together/releases/tag/v2.8.0). Its in-game updater uses that shared release feed. For a source build run `python build.py --headers "C:\SDK\public\steam"` with Zig 0.14.1 on PATH to regenerate the overlay and manifest. The checked-in preview binaries and ZIPs below are historical.
