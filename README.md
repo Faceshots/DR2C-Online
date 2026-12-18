@@ -2,7 +2,9 @@
 
 Experimental four-player Steam co-op for **Death Road to Canada**, Windows UVULA build **26930053**. The host runs the simulation. Each player can explore a different room of the same mission.
 
-## Fair progression draft | Protocol 89
+## Team play and fair progression | Protocol 96
+
+This build needs Protocol 96 on all computers. See [Team controls](docs/team-journal.md) for host review, drop-in, the journal, team calls and solo play.
 
 The host chooses the world and the game mode. Guests can borrow the host's character options during the run. Guests never lend to each other. Borrowing leaves your Zombo Town purchases and statue progress alone. Check **Saved Survivors** for characters waiting on parts you can earn.
 
@@ -12,7 +14,7 @@ The host chooses the world and the game mode. Guests can borrow the host's chara
 
 Download [Online-Mod.zip](https://github.com/Faceshots/DR2C-Online/releases/latest/download/Online-Mod.zip) from the release. Close the game, extract the Online Mod folder next to prog.exe and run Setup Online.cmd inside it. Everyone in a session needs 2.8.0. Each player needs their own Steam copy of the game.
 
-Use Steam Play as usual. To start from the Online Mod folder without a console flash, double-click the **Play Online** or **Play Vanilla** shortcut created by setup. The older batch files still work for troubleshooting.
+Use Steam Play as usual. To start from the Online Mod folder without a console flash, double-click the **Play Online Mod** or **Play Vanilla** shortcut created by setup. The older batch files still work for troubleshooting.
 
 This release includes shared equipment and roster updates, trader and room lighting fixes, a reconnection countdown, safer code admission and optional Windows DEP. Only join hosts you trust. Codes expire after ten minutes. Severe jitter can still cause visible corrections.
 

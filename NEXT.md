@@ -1,5 +1,13 @@
 # Development notes
 
+## Integrated team build | Protocol 96
+
+The journal and progression branches now include the P87 and P88 follower, lighting, admission, team tools, menu, input and match-copy work through 2d38df2. Keep the three groups of controls separate. Menu operations 151 and 153 through 157 cover team tools and host review. Label 20 is for host details. Retain the progression commands and world preview, including the reservation checks for a reconnect. Location pings use the journal timer and a single colored marker. Keep the Q wheel and the right-stick gesture.
+
+Keep the shortcut named Play Online Mod. Target the package's verified overlay/steam-entry.exe with --online. No separate per-version wrapper. Use a fresh build before committing the production overlay and build again to check reproducibility. Tests use disposable copies and simulated Steam. Never commit a profile or a ZIP.
+
+Startup diagnostics include the isolated lookup controls from 7dd2053. The error callback runs after compile state resets, so use the evidence recorded before lookup. The intermittent startup issue still needs a spontaneous example.
+
 ## P95 ping display
 
 Here, Weapon, Exit and Danger show just the player-colored icon on the ground and local map. Keep their names on the wheel. Only spoken calls show text in the field and call list. Successful handoffs keep the green text and its shadow without a backing panel. The transfer prompt and errors retain their panels. Timing and packets are unchanged.
