@@ -54,6 +54,7 @@ static void project_roster(){
         auto body=thing(FirstMenuBody+i);
         memset(body,0,0x304);field(body,0)=FirstMenuBody+i;body[2]=1;
         *(int*)(body+0x148)=240+i;field(c,4)=FirstMenuBody+i;
+        *(int*)(c+680)=m.default_action;
         c[15]=2;c[16]=1;c[684]=m.slots;*(int*)(c+320)=m.health;
         if(initialize&&m.owner==local_slot()+1)*(int*)0xa10334=240+i;
         memcpy(c+457,m.stats,13);
@@ -125,25 +126,77 @@ static void sample(){
         memcpy(previous,current,sizeof(current));advance();
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Numeric inventory and raw supply counters. Compare only delivered snapshots.
+static void trace_stop(const MenuState &v){
+    static const bool trace=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_STOP_TRACE");
+    if(!trace)return;
+    static MenuState previous;
+    if(previous.epoch==v.epoch&&previous.revision==v.revision&&previous.deployed==v.deployed&&
+       !memcmp(previous.supplies,v.supplies,sizeof(v.supplies))&&
+       !memcmp(previous.weapons,v.weapons,sizeof(v.weapons)))return;
+    previous=v;
+    char msg[220];
+    snprintf(msg,sizeof(msg),"test: stop state %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
+        unsigned(v.epoch),unsigned(v.revision),unsigned(v.deployed),
+        unsigned(v.supplies[0]),unsigned(v.supplies[1]),unsigned(v.supplies[2]),unsigned(v.supplies[3]),
+        unsigned(v.supplies[4]),unsigned(v.supplies[5]),unsigned(v.supplies[6]),
+        unsigned(v.weapons[0][0]),unsigned(v.weapons[0][1]),unsigned(v.weapons[0][2]),
+        unsigned(v.weapons[1][0]),unsigned(v.weapons[1][1]),unsigned(v.weapons[1][2]));
+    log_line(msg);
+    // Separate line preserves the existing two-seat tooling. Include a revision
+    // so repeated draws cannot accidentally compare different snapshots.
+    for(int seat=0;seat<4;++seat){
+        snprintf(msg,sizeof(msg),"test: slot state %u %u %u %u %u %u %u %u %u %u %u %u",
+            unsigned(v.epoch),unsigned(v.revision),unsigned(seat+1),unsigned(v.deployed),
+            unsigned(v.slots[seat]),unsigned(v.bound[seat]),
+            unsigned(v.weapons[seat][0]),unsigned(v.weapons[seat][1]),unsigned(v.weapons[seat][2]),
+            unsigned(v.stacks[seat][0]),unsigned(v.stacks[seat][1]),unsigned(v.stacks[seat][2]));
+        log_line(msg);
+    }
+}
+#endif
 static void refresh(){
     sample();publish_crew();
     uint64_t now=GetTickCount64();if(now<next_send)return;
     next_send=now+100;
     for(int i=1;i<4;i++){
         auto &p=peers[i-1];if(!p.connection||!p.has_view||p.mission_epoch!=epoch){sent[i]={};continue;}
-        if(memcmp(&sent[i],&view,sizeof(view))&&send_packet(p,Type::MenuState,&view,sizeof(view)))sent[i]=view;
+        if(memcmp(&sent[i],&view,sizeof(view))&&send_packet(p,Type::MenuState,&view,sizeof(view))){
+            sent[i]=view;
+#ifdef DRTC_ROAD_BENCH
+            trace_stop(view);
+#endif
+        }
     }
+}
+static void transfer_slot(uint8_t *source,uint8_t *target,int from,int to){
+    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
+    // Its two local menu arguments contain only the character and slot index.
+    alignas(4) uint8_t a[0x150]{},b[0x150]{};
+    *(void**)(a+0x110)=source;*(int*)(a+4)=from;
+    *(void**)(b+0x110)=target;*(int*)(b+4)=to;
+    FN(0x4b0350,void,void*,void*)(a,b);
+    if(lobby_id){advance();sample();}
 }
 static void apply(int seat,const MenuCommand &cmd){
     sample();
     if(cmd.epoch!=epoch||!(view.deployed&(1<<seat)))return;
     if(cmd.action!=SwapGear){
         if(cmd.action==OpenMenu)view.opened|=1u<<seat;else view.opened&=~(1u<<seat);
+        if(cmd.action==CloseMenu)shared_drag::forget(seat);
         view.notice[seat]=None;
         if(seat){peers[seat-1].playback={};peers[seat-1].seen_delay_ms=0;peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
         return;
     }
     auto &status=view.notice[seat];int dest=cmd.target;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SHARED_DRAG")){
+        char row[120];snprintf(row,sizeof(row),"test: swap P%d revision=%u current=%u from=%u to=%d",
+            seat+1,unsigned(cmd.revision),unsigned(view.revision),unsigned(cmd.from),dest*3+cmd.to);
+        log_line(row);
+    }
+#endif
     if(dest==seat&&cmd.from==cmd.to)return;
     auto hero=survivor[seat];
     auto other=dest<4?survivor[dest]:nullptr;
@@ -163,12 +216,10 @@ static void apply(int seat,const MenuCommand &cmd){
     if(FN(0x429c90,int,void*,int)(source,cmd.from)||FN(0x429c90,int,void*,int)(target,cmd.to)){
         status=Locked;return;
     }
-    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
-    // Its two local menu arguments contain only the character and slot index.
-    alignas(4) uint8_t a[0x150]{},b[0x150]{};
-    *(void**)(a+0x110)=source;*(int*)(a+4)=cmd.from;
-    *(void**)(b+0x110)=target;*(int*)(b+4)=cmd.to;
-    FN(0x4b0350,void,void*,void*)(a,b);advance();sample();status=Swapped;
+    if(!shared_drag::allow_swap(seat,seat*3+cmd.from,dest*3+cmd.to,cmd.revision)){
+        status=Locked;return;
+    }
+    transfer_slot(source,target,cmd.from,cmd.to);status=Swapped;
 }
 static bool receive(Peer &p,const drnet::Packet &packet){
     if(packet.type==Type::MenuCommand){
@@ -190,6 +241,9 @@ static bool receive(Peer &p,const drnet::Packet &packet){
     }
     int seat=local_slot();if(seat<1||seat>3)return false;
     view=v;
+#ifdef DRTC_ROAD_BENCH
+    trace_stop(view);
+#endif
     if(!(v.deployed&(1u<<seat))){
         bool dismiss=native_menu();
         opened=false;restore_projection();
@@ -250,13 +304,7 @@ static int follow_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     int id=selected_follower();
     if(!id||id!=*(int*)((uint8_t*)ptr+4))return 0;
-    int current=follow_seat(id);if(current<0)return 0;
-    for(int step=1;step<=4;step++){
-        int next=(current+step)%4;
-        if(!seats[next].id||!survivor[next]||(next&&peers[next-1].session.phase!=drnet::Phase::Ready))continue;
-        follow_player[id]=seats[next].id;break;
-    }
-    return 1;
+    return cycle_follower(id);
 }
 static void follower_controls(){
     if(!status_open()){selected_follow_id=0;return;}
@@ -301,6 +349,31 @@ static void rebuild_tab(int tab){
     if(hosting)wrap_host_layouts();else project_roster();
     FN(0x478e70,void,void)();
 }
+#ifdef DRTC_ROAD_BENCH
+static void bench_follow_menu(int slot){
+    if(!opened||!hosting||!shared()||state()!=0x4d14ec||*(int*)0x87b164!=0x4b4640)return;
+    if(!slot){
+        if(*(int*)0x86d9f8>=2&&*(int*)0x86d9f8<=4){
+            wrap_host_layouts();
+            if(original_layout[1]){
+                *(int*)0x86d9f4=1;rebuild_tab(1);
+                log_line("test: opened status tab");
+            }
+        }
+        return;
+    }
+    if(!status_open()||!field_npc(road_team[slot-1]))return;
+    int id=road_team[slot-1];
+    auto handler=selected_follower()==id?follow_button:status_portrait;
+    for(int i=0;i<std::min(299,*(int*)0x6ca2e0);i++){
+        auto b=btn(i);
+        if(*(uintptr_t*)(b+0xe4)!=uintptr_t(handler)||*(int*)(b+4)!=id||b[0xbd]||b[0xbe])continue;
+        log_line(handler==follow_button?"test: clicked follow button":"test: clicked status portrait");
+        handler(b,3);return;
+    }
+    log_line("test: status control unavailable");
+}
+#endif
 static int crew_page_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     if(opened&&state()==0x4d14ec&&page_count>1){

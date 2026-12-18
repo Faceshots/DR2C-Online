@@ -17,9 +17,12 @@ static void set_road_pause(RoadState desired){
     if(current==RoadDriving&&desired==RoadPaused)FN(0x48ae20,void,int)(0x4b4420);
     if(current==RoadPaused&&desired==RoadDriving)FN(0x4749f0,void,void)();
 }
-static bool receive_road_pause(unsigned value){
+static bool receive_road_pause(unsigned value,int seat){
     if(value>RoadPaused||(hosting&&value==RoadUnavailable))return false;
-    if(hosting)set_road_pause(RoadState(value));
+    if(hosting){
+        if(value==RoadPaused&&host_road_state()==RoadDriving)journal::road_pauser=seat;
+        set_road_pause(RoadState(value));
+    }
     else if(party_active&&guest_on_road&&!run_ending)road_state=RoadState(value);
     return true;
 }
@@ -27,7 +30,7 @@ static bool road_pause_key(){
     RoadState current=hosting?host_road_state():road_state;
     if(current==RoadUnavailable)return false;
     RoadState desired=current==RoadDriving?RoadPaused:RoadDriving;
-    if(hosting)set_road_pause(desired);
+    if(hosting){journal::road_pauser=0;set_road_pause(desired);}
     else{
         if(!at_title()||!guest_on_road||run_ending||vote_showing())return false;
         send_packet(peers[0],Type::RoadPause,&desired,1);
@@ -69,6 +72,7 @@ static bool receive_activity(unsigned activity){
         if(!at_title())eval_local("quit-to-title");
     }
     if(activity!=2)eventvote::end_linger(); // a location starts: the panel kept up since the vote goes first
+    if(!party_active&&activity==2)fair::begin_totals();
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
@@ -247,6 +251,22 @@ static void draw_host_road(void (*draw)()){
         if(*(uintptr_t*)(b+0xe4)==uintptr_t(host_road_blurb))*(uintptr_t*)(b+0xe4)=0x4b6c00;
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Compare the exact rendered supply label without logging its text.
+static void audit_road_label(const drroad::Hud &hud){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL");
+    if(!enabled||!hud.seq||!hud.supplies[0])return;
+    static uint32_t previous;
+    if(previous==hud.seq)return;
+    previous=hud.seq;
+    uint32_t hash=2166136261u;
+    for(unsigned char c:hud.supplies){if(!c)break;hash=(hash^c)*16777619u;}
+    char l[100];
+    snprintf(l,sizeof(l),"test: road label seq=%u hash=%08x gas=%u portraits=%u",
+             unsigned(hud.seq),unsigned(hash),unsigned(hud.gas),unsigned(hud.portraits));
+    log_line(l);
+}
+#endif
 static void host_road_hud(){
     const uint64_t now=GetTickCount64();road_drawn_at=now;publish_road_scenery(now);if(now-road_hud_at<32)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
@@ -322,7 +342,7 @@ static void host_road_hud(){
         }
         const int id=*(const int*)0x79db78;
         if(id>0&&id<=255){
-            const auto look=describe(FN(0x428ae0,uint8_t*,int)(id));
+            const auto look=describe_world(FN(0x428ae0,uint8_t*,int)(id));
             if(look.name[0]&&engine_valid(look)){hud.special_id=uint8_t(id);memcpy(hud.special_look,&look.female,sizeof(hud.special_look));}
         }
     }
@@ -333,7 +353,10 @@ static void host_road_hud(){
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.weather=mission::native_weather();
 #ifdef DRTC_ROAD_BENCH
-    if(getenv("DRTC_TEST_ROAD_RAIN"))hud.weather=1000;
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_RAIN")){
+        *(float*)0x9d62b0=1.f;
+        hud.weather=mission::native_weather();
+    }
 #endif
     hud.colour_phase=road_hud_sent.colour_phase;
     hud.seq=road_hud_sent.seq;
@@ -341,6 +364,9 @@ static void host_road_hud(){
     hud.colour_phase=uint16_t(*(const uint32_t*)0x7cba3c%360);
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(!road_hud_sent.backdrop&&getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop on, state %x",state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 // Protocol 38: once the host's screen leaves its road (the event screen draws black behind its panel), the guests
@@ -354,19 +380,24 @@ static void host_road_backdrop(){
     if(hud.backdrop==road_hud_sent.backdrop&&hud.away==road_hud_sent.away)return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(getenv("DRTC_TEST_HUD_LOG")){char l[80];snprintf(l,sizeof(l),"test: backdrop %d away %d, state %x",hud.backdrop,hud.away,state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 static uint32_t road_palette_tick;
-static Character road_special_look(const drroad::Hud &hud){
-    Character look{};
-    memcpy(look.name,"Road",5);
-    memcpy(&look.female,hud.special_look,sizeof(hud.special_look));
-    return look;
-}
 static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
     if(!drroad::valid(hud)||(hud.special_id&&!engine_valid(road_special_look(hud))))return false;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL")){
+        char line[120];
+        snprintf(line,sizeof(line),"test: road receipt seq=%u active=%d backdrop=%u away=%u weather=%d",
+            unsigned(hud.seq),int(party_active&&guest_on_road),unsigned(hud.backdrop),unsigned(hud.away),int(hud.weather));
+        log_line(line);
+    }
+#endif
     if(party_active&&guest_on_road){road_hud=hud;road_palette_tick=*(const uint32_t*)0x530320;eventvote::host_away=hud.away!=0;}
     return true;
 }
@@ -434,6 +465,9 @@ static void guest_road_hud(){
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
                 FN(0x474b80,void,const char*,int)(road_hud.supplies,1);
+#ifdef DRTC_ROAD_BENCH
+                audit_road_label(road_hud);
+#endif
             }
             // Only the rainbow glyph palette uses the remote clock. Keep the
             // guest's simulation tick and its other UI colours local.
@@ -494,6 +528,7 @@ static void guest_road_hud(){
         mission::set_position(x,portrait_y,native);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
         FN(0x4b1bb0,int,void*,int)(portrait,7);
+        if(e.owner)shared_drag::pip(e.owner-1,x-w*.078125f+2*native,portrait_y+w*.025f-6*native,native);
         memcpy((void*)0x4d10c0,keep,sizeof(keep));
     }
     memcpy(ch,original,sizeof(original));
@@ -729,10 +764,28 @@ static void guest_rain(int bush_y){
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
 #include "title_run.h"
+#include "shared_drag_draw.h"
+#include "road_order_game.h"
+#include "owner_mark.h"
 static void __cdecl title_scenery(){
+    // A safe trader opens a native event panel over the guest's mission.
+    // The title road is still resident, but is not this panel's backdrop.
+    if(npcdlg::guest_viewing()&&eventvote::modal())return;
+    // The guest title road can still be resident behind the inventory tabs.
+    if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
-        FN(0x4512c0,void,void)();
+        // Only the scenery needs the pre-layout edge. Restore the live
+        // button before the run card, hover, controller and click processing.
+        auto *logo=btn(0);
+        const bool moved=title_logo_scale>0&&*(int*)0x6ca2e0>0&&*(void**)(logo+0xe4)==(void*)title_logo;
+        if(moved){
+            auto &x=*(float*)(logo+16);
+            const float saved=x;
+            x=title_logo_road_left*FN(0x404e00,float,void)()+*(float*)(logo+0x28);
+            FN(0x4512c0,void,void)();
+            x=saved;
+        }else FN(0x4512c0,void,void)();
         title_run::draw();
         return;
     }
@@ -788,23 +841,14 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
             const auto g=drexit::layout(sw,sh,road_scale/1.05f,float(y_off));
             const bool hovered=FN(0x478f80,int,void*)(title_exit_button)!=0;
-            const float scale=road_scale*g.sign_scale*(hovered?1.07f:1.f);
-            const float lift=hovered?1.5f*road_scale:0.f;
+            const float scale=road_scale*g.sign_scale*(hovered?drexit::hover_scale:1.f);
+            const float lift=hovered?drexit::hover_lift*road_scale:0.f;
             auto *t=(double*)0x4d10c0;
             t[0]=g.scene_x*road_scale;
             t[1]=g.scene_y*road_scale-lift;
             t[3]=t[4]=scale;
             FN(0x409c60,void,double)(0.);
-            const auto *amb=(const float*)0x9d62d0;
-            if(hovered){
-                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-            }else{
-                FN(0x409d20,void,float,float,float,float)(
-                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
-            }
-            FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+            draw_title_sign(atlas+id*32,road_scale,true);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
         }
@@ -859,9 +903,11 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
-    if(State!=0x4d1400 && lobby_id && ping_enabled){
+    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();journal::draw();}
+    if(State!=0x4d1400 && lobby_id){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
-        mission::draw_ping_indicator(false);
+        if(ping_enabled&&(!at_title()||party_active))mission::draw_ping_indicator(false);
+        teamui::menu();
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
     }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;
@@ -983,8 +1029,10 @@ static void layout(const char *title){
 #include "../../tests/road_autopick.h"
 #endif
 static void update_online_ui(){
+    shared_drag::tick();road_order::tick();
 #if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
-    road_bench::tick();
+    shared_drag::test();
+    if(!road_order::bench())road_bench::tick();
 #endif
     text_size::load();
     host_road_backdrop();
@@ -1004,6 +1052,7 @@ static void update_online_ui(){
     if(!hooked){
         hooked=true;
         using namespace native_spectator;
+        install<0x4d13f0>();install<0x4d14ec>();install<0x4d14fc>();
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");
@@ -1015,6 +1064,15 @@ static void update_online_ui(){
         if(auto heading=qa_title_button("PLAYER 1 INPUT"))*(const char**)(heading+0xc8)="CONTROLS";
     }else if(!strcmp(eventvote::settings_page(),"MULTIPLAYER SETTINGS")){
         options_tabs::layout("MULTIPLAYER SETTINGS");
+    }
+    if(journal::solo()){
+        if(in_shared_run&&state()==0x4d13f0)run_ending=4;
+        if(run_ending==3&&!shown_ending){
+            shown_ending=run_ending;
+            eval_local("dr-solo-victory");
+        }
+        if(return_requested){return_requested=false;eval_local("quit-to-title");}
+        return;
     }
     if(!lobby_id||!party_active)return;
     if(hosting){
@@ -1036,6 +1094,7 @@ static void update_online_ui(){
             // for the game-over screen instead of dropping it first.
             uint8_t result=run_ending==4&&mission::native_siege_caption_live()?
                 drnet::DefeatWithSiegeCaption:uint8_t(run_ending);
+            journal::on_death(); // preserve the final field context before ending the view
             broadcast(Type::Activity,&result,1);
             for(auto &p:peers)if(p.connection)mission::end_view(p);
             mission::active=false;mission::panel::reset();
@@ -1049,6 +1108,10 @@ static void update_online_ui(){
         else if(mission::ending.shown)mission::release_ending(); // the screen was left
     }
     if(run_ending==4&&state()==0x4d13f0){
+        static auto report=+[](){eval_local("dr-show-defeat");};
+        auto button=title_control((void*)report);
+        if(!button)button=action_button("TEAM RESULTS",report);
+        if(button)position(button,.5f,.78f,.36f,.07f);
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
             if(*(int*)(b+0xe0)!=0x4d147c)continue;

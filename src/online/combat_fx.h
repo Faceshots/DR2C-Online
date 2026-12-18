@@ -22,9 +22,10 @@ constexpr uint64_t MaxArrivalAgeMs=40;
 // Reserve one 60 Hz frame for that work, without holding a transient
 // through a long increase in the body buffer.
 constexpr uint64_t playback_delay(uint64_t body_ms,uint64_t rtt_ms=0){
-    // On a delayed link reclaim up to half a frame from cosmetic playback.
-    // Taper the limit so RTT noise cannot switch it by a full frame.
-    const uint64_t budget=rtt_ms<=100?17:rtt_ms>=172?8:17-(rtt_ms-100)/8;
+    // At high RTT even an 8 ms hold can cost the next render. Taper to
+    // the newest complete sample, retaining room, age and sequence checks.
+    const uint64_t budget=rtt_ms<=100?17:rtt_ms<172?17-(rtt_ms-100)/8:
+                          rtt_ms>=268?0:8-(rtt_ms-172)/12;
     return body_ms<=17?0:body_ms-17>budget?budget:body_ms-17;
 }
 #pragma pack(push,1)
@@ -327,8 +328,12 @@ struct Emitters {
     static bool transient(const Sprite &s){
         return s.kind==Gun||s.kind==Swoosh||s.kind==Impact||s.kind==Burst;
     }
+    // A steady fragment is refreshed every second simulation tick. Hold
+    // its host opacity through a normal gap, with one tick of jitter.
+    static bool fragment(const Sprite &s){return s.kind==Gib||s.kind==Debris;}
+    static constexpr uint64_t FragmentAgeMs=68;
     void remember(const Sprite &s){
-        if(!s.event||!transient(s))return;
+        if(!s.event||(!transient(s)&&!s.mobile()))return;
         recent[cursor]=s.event;
         cursor=(cursor+1)%RecentCap;
         if(filled<RecentCap)++filled;
@@ -383,7 +388,9 @@ struct Emitters {
         unsigned n=0;
         for(unsigned i=0;i<count;++i){
             const auto &e=live[i];
-            if(e.once||now<e.at||now-e.at>limit||target>e.at+MaxPlaybackAgeMs)continue;
+            const bool piece=fragment(e.source);
+            if(e.once||now<e.at||now-e.at>(piece?FragmentAgeMs+16:limit)||
+               target>e.at+(piece?FragmentAgeMs:MaxPlaybackAgeMs))continue;
             if(n!=i)live[n]=e;
             ++n;
         }
@@ -403,6 +410,66 @@ struct Emitters {
             remember(s);
             live[count++]={s,f.tick,f.seq,f.at_ms,0.f,0.f,true};++added;
         });
+        return added;
+    }
+    // A skipped update may be the only receipt of a moving particle. Keep
+    // the newest pose only, after ordinary playback and short effects have
+    // taken priority. A split packet can finish after its first draw.
+    unsigned recover_motion(const Buffer &q,const Assembled &selected,uint16_t previous,
+                           uint8_t previous_mask,uint64_t target,uint64_t now){
+        const uint16_t advance=uint16_t(selected.seq-previous);
+        if(!started||!advance||advance>=0x8000||seq!=selected.seq||
+           epoch!=selected.epoch||room!=selected.room||q.epoch!=epoch||q.room!=room)return 0;
+        unsigned index=0;
+        for(;index<q.size;++index){
+            if(&q.entries[(q.head+BufferCap-1-index)%BufferCap]==&selected)break;
+        }
+        unsigned added=0;
+        for(unsigned gap=1;gap<=2&&gap<=advance&&index+gap<q.size;++gap){
+            const auto &old=q.entries[(q.head+BufferCap-1-index-gap)%BufferCap];
+            const unsigned distance=uint16_t(selected.seq-old.seq);
+            if(old.epoch!=epoch||old.room!=room||!old.count||distance>advance||
+               selected.tick-old.tick>2||old.at_ms>target||old.at_ms>now||now-old.at_ms>MaxPlaybackAgeMs)break;
+            // At zero playout delay an entire puff can arrive in the
+            // same batch as its end. The clear already removed all live
+            // poses. Allow only a never-presented final sample for this
+            // render. No older entry or later render can use that batch.
+            if(!selected.count&&(gap!=1||distance!=1||advance<=1||
+               selected.tick-old.tick!=1||target!=now||now-old.at_ms>2||
+               selected.at_ms>now||old.part_mask!=(1u<<old.parts)-1))break;
+            // A missing packet might have cleared the room. Bridge one
+            // hole only for two complete snapshots in the same delivery
+            // burst with a common live allocation on both sides.
+            if(distance!=gap){
+                if(gap!=1||distance!=2||selected.tick-old.tick!=2||
+                   selected.at_ms<old.at_ms||selected.at_ms-old.at_ms>2||
+                   old.part_mask!=(1u<<old.parts)-1||selected.part_mask!=(1u<<selected.parts)-1)break;
+                bool continuous=false;
+                old.for_each([&](const Sprite &a){
+                    if(!continuous&&a.event)selected.for_each([&](const Sprite &b){
+                        if(a.event==b.event&&a.kind==b.kind)continuous=true;
+                    });
+                });
+                if(!continuous)break;
+            }
+            // Never rewind an existing emitter or revisit consumed parts.
+            const unsigned parts=old.part_mask&~unsigned(distance==advance?previous_mask:0);
+            for(unsigned p=0;p<old.parts;++p)if(parts&(1u<<p)){
+                for(unsigned i=0;i<old.part_count[p];++i){
+                    const auto &s=old.part_sprites[p][i];
+                    // Submit the host's exact blend and opacity, including the
+                    // start of a fade. Never manufacture a minimum opacity.
+                    if(!s.mobile()||!s.event||familiar(s))continue;
+                    if(count>=FrameCap*2)return added;
+                    unsigned j=0;
+                    while(j<count&&live[j].source.event!=s.event)++j;
+                    if(j!=count)continue;
+                    remember(s);
+                    live[count++]={s,old.tick,old.seq,old.at_ms,float(s.vx),float(s.vy),true};
+                    ++added;
+                }
+            }
+        }
         return added;
     }
     // A complete frame may have arrived during this render interval. Admit
@@ -449,15 +516,16 @@ struct Emitters {
             const auto &e=live[i];
             if(e.source.layer()!=layer||target<e.at)continue;
             const auto age=target-e.at;
-            if(age>MaxPlaybackAgeMs)continue;
+            const uint64_t life=fragment(e.source)?FragmentAgeMs:MaxPlaybackAgeMs;
+            if(age>life)continue;
             Sprite drawn=e.source;
-            const float dt=float(age)*.06f;
+            const float dt=float(std::min(age,MaxPlaybackAgeMs))*.06f;
             auto step=[&](int v,float speed){
                 const int next=v+int(speed*dt);
                 return int16_t(next<-32768?-32768:next>32767?32767:next);
             };
             drawn.x=step(drawn.x,e.vx);drawn.y=step(drawn.y,e.vy);
-            if(age>18)drawn.rgba[3]=uint8_t(unsigned(drawn.rgba[3])*(35-age)/17);
+            if(age>life-16)drawn.rgba[3]=uint8_t(unsigned(drawn.rgba[3])*(life+1-age)/17);
             fn(drawn,e.source,e.seq);
         }
     }

@@ -212,6 +212,7 @@ static void publish_marks(uint64_t at){
 }
 static char body[5200],labels[8][80];
 static unsigned receivedParts;
+static HeldPanel held_panel;
 static bool displayed,resolving,local_menu,administrative;
 // Protocol 40: after a vote closes, the host's game keeps its panel up until it opens the next page (the same panel,
 // _cyoa_start over its resume state) or closes it: back to the road, or the loadout screen and a fade into a location.
@@ -309,6 +310,7 @@ static void restore_icon_slot(){
     memcpy(FN(0x428ae0,uint8_t*,int)(IconSlot),icon_slot_saved,sizeof(icon_slot_saved));icon_slot_held=false;
 }
 static void clear_prompt(bool linger=false){
+    held_panel.prior.id=0;
     sound_impacts(true);
     linger=linger&&displayed&&modal();
     if((displayed||lingering)&&modal()&&!linger)FN(0x4749f0,void,void)();
@@ -317,6 +319,7 @@ static void clear_prompt(bool linger=false){
     lingering=linger;displayed=false;prompt={};marks={};dice::clear();receivedParts=0;body[0]=0;memset(labels,0,sizeof(labels));
 }
 static void close_host(){
+    if(ballot.id)journal::result();
     if(ballot.id)broadcast(Type::VoteClose,(uint8_t*)&ballot.id,4);
     ballot={};marks={};dice::clear();resolving=false;pending_choice=-1;
 }
@@ -347,7 +350,7 @@ static void vote_footer(char (&out)[48],const Open &o,const char *first,const ch
         if(!drlocal::departure_title(o.title)&&!run_ending)snprintf(out,sizeof(out),"\n\nSPECTATING");
     }
     else if(o.mode==First&&(o.count==1||hint_navigation(o.count,first,second)))return;
-    else if(o.mode==Timed)snprintf(out,sizeof(out),"\n\nVote within %u seconds.",o.seconds);
+    else if(o.mode==Timed)snprintf(out,sizeof(out),"\n\nVoting lasts up to %u seconds.",o.seconds);
     else snprintf(out,sizeof(out),"\n\n%s",o.mode==Host?"The host chooses.":"First choice wins.");
 }
 // The host's own panel is the game's: its footer goes on the end of the native text (0x433d30 appends to it), and
@@ -391,10 +394,11 @@ static Icon read_icon(uint32_t id,uintptr_t handler,int value){
             const unsigned bank=field(c,0x96),bodies=mission::pet_bank_bodies(bank);
             if(bodies){i.kind=PetIcon;i.upper=uint8_t(bank);i.visual=uint16_t(field(c,0xbc)%bodies);}
         }else{
-            auto look=describe(c);
+            auto look=describe_world(c);
             if(look.name[0]&&engine_valid(look)&&drnet::valid_character(look)){i.kind=CharacterIcon;i.look=look;}
         }
     }
+    if(i.kind==CharacterIcon||i.kind==PetIcon)i.crew_id=uint8_t(value);
     return i;
 }
 // The guest shows the host's picture with the game's own setters, so the game draws it as it does its own events.
@@ -451,6 +455,10 @@ static void open_host(){
     char text[5000];clean(text,sizeof(text),(char*)data()+0x5c,4999);
     // The same event's text opened again (the ballot was closed and reopened) already carries the host's footer.
     if(const size_t n=strlen(text),m=strlen(host_footer);m&&n>=m&&!memcmp(text+n-m,host_footer,m))text[n-m]=0;
+    if(!administrative){
+        o.note=journal::select_note(text);
+        journal::page(o.id,o.title,text,o.note);
+    }
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
@@ -471,10 +479,22 @@ static void open_host(){
 static void end_linger(){
     if(!lingering)return;
     if(modal())FN(0x4749f0,void,void)();
-    lingering=false;restore_icon_slot();
+    held_panel.prior.id=0;lingering=false;restore_icon_slot();
 }
 static bool panel_up(){return displayed||lingering;}
 static void display(){
+    // Keep the native reveal position and buttons only for the very same
+    // visible ballot. Marks and deadlines are restored independently.
+    const bool reuse=hold_since&&!verify_returning_run&&lingering&&modal()&&
+        held_panel.matches(prompt,icon,body,labels);
+    held_panel.prior.id=0;
+    if(reuse){
+        lingering=false;displayed=true;
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())log_line("test: retained ballot on reconnect");
+#endif
+        return;
+    }
     lingering=false; // the next page takes over a lingering panel, as the host's game does
     load_paint();
     if(!strcmp(settings_page(),"ROAD ROSTER"))FN(0x4749f0,void,void)();
@@ -532,13 +552,22 @@ static void refresh_road_roster(bool close){
         if(close)dismiss_local_panel();else eval_local("dr-road-page");
     }
 }
-static void vote_reset(){
+static void vote_reset(bool returning){
     using namespace eventvote;
     const char *page=settings_page();
     if(!strcmp(page,"ROAD ROSTER")||!strcmp(page,"FEATURE SETTINGS")||!strcmp(page,"MULTIPLAYER SETTINGS")||!strcmp(page,"DEATH ROAD CHEATS")||!strcmp(page,"ROAD CHOICES"))
         FN(0x4749f0,void,void)();
     remote_rules={};sample_after=0;
-    ballot={};clear_prompt();pending_choice=-1;resolving=local_menu=administrative=false;last_remote=0;
+    const bool keep=returning&&hold_since&&!hosting&&displayed&&modal()&&
+        prompt.id&&prompt.mode==Timed&&icon.id==prompt.id&&!dice::roll.id;
+    const Open previous=prompt;
+    if(keep){
+        held_panel.image=icon;
+        memcpy(held_panel.text,body,sizeof(body));
+        memcpy(held_panel.choices,labels,sizeof(labels));
+    }
+    ballot={};clear_prompt(keep);pending_choice=-1;resolving=local_menu=administrative=false;last_remote=0;
+    if(keep)held_panel.prior=previous;
 }
 static int vote_setting(int op,int arg){
     using namespace eventvote;
@@ -609,7 +638,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     if(p.type==Type::VoteOpen){
         auto o=mission_value<Open>(p);
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
-            o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
+            o.members>15||o.mode>First||o.lines>26||!o.note.valid()||!plain(o.title))return false;
         npcdlg::clear_guest_ui();
         prompt=o;last_remote=o.id;vote_deadline={};return true;
     }
@@ -635,7 +664,10 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }else{
         if(len>=80)return false;memcpy(labels[receivedParts-prompt.lines],t.text,len+1);
     }
-    if(++receivedParts==unsigned(prompt.lines+prompt.count)&&icon.id)display(); // and the picture (Protocol 35)
+    if(++receivedParts==unsigned(prompt.lines+prompt.count)){
+        journal::page(prompt.id,prompt.title,body,prompt.note);
+        if(icon.id)display();
+    } // and the picture (Protocol 35)
     return true;
 }
 // Tests only: DRTC_TEST_VOTE_CLICKS="ms:choice,..." clicks choice buttons (event 3 on the button's own handler, as the
@@ -643,14 +675,35 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 // the button was disabled (as the game's input would find it).
 static void test_vote_clicks(){
     using namespace eventvote;
-    static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    static const char *base_spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    const char *spec=base_spec;
+    bool summary=false;
 #ifdef DRTC_ROAD_BENCH
+    // In the campaign fixture P1 may be a spectator. Exercise an eligible
+    // guest's real button instead of clicking a disabled host confirmation.
+    const char *summary_mode=getenv("DRTC_TEST_SUMMARY_OK");
+    if(summary_mode&&getenv("DRTC_FAKE_STEAM")&&modal()){
+        const bool guest_turn=!hosting&&displayed&&prompt.id&&!(prompt.members&1)&&
+            local_voter(prompt.members)&&prompt.mode==First&&prompt.count==1&&
+            !hold_since&&!run_ending&&road_bench::enabled(getenv("DRTC_TEST_NEXT_STOP"));
+        summary=hosting?local_voter(ballot.members)&&
+            road_bench::summary_driver(summary_mode,ballot.count,(const char*)data()):guest_turn;
+    }
+    const auto mode=mission::bench_exit_case();
+    if(modal()&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")&&
+       (hosting||mode!=road_bench::ExitCase::Default)){
+        const int pick=road_bench::scripted_pick(mode,road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),
+                                                   (const char*)data(),hosting);
+        if(hosting)spec=pick<0?nullptr:(pick?"2900:1":"2900:0");
+        else if(pick>=0)spec=pick?"1250:1":"1250:0";
+    }
+    if(summary)spec=!strcmp(summary_mode,"observe")?"3000:0":"1250:0";
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
        !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
 #endif
     if(!spec||!modal())return;
     const uint32_t id=hosting?ballot.id:prompt.id;
-    if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
+    if(!id||(!summary&&(hosting?ballot.mode:prompt.mode)!=Timed)||(!hosting&&!displayed))return;
     static uint32_t seen;static uint64_t since;static unsigned done;
     const uint64_t now=GetTickCount64();
     if(seen!=id){seen=id;since=0;done=0;}
@@ -700,6 +753,21 @@ static void log_panel(){
 }
 static void vote_tick(){
     using namespace eventvote;
+#ifdef DRTC_ROAD_BENCH
+    // Catch P2's next admitted press between receipt and the native read.
+    // Use a real second ballot, leaving the queue and packet clocks alone.
+    if(hosting&&mission::active&&party_active&&!run_ending&&mission::installed&&
+       getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_BALLOT_QUEUE")){
+        static uint32_t first_epoch,second_epoch;
+        if(ballot.id&&mission::epoch&&peers[0].input_ticks>=430)first_epoch=mission::epoch;
+        auto hero=mission::survivor[1];
+        if(first_epoch==mission::epoch&&second_epoch!=first_epoch&&!ballot.id&&!modal()&&
+           hero&&peers[0].latch.queued[drmission::PressAttack]&&mission::panel::in_mission()){
+            second_epoch=first_epoch;
+            mission::as_player(hero,"mission{ cyoa-leave-location }");
+        }
+    }
+#endif
     log_panel();
     if(getenv("DRTC_TEST_VOTE_CLICKS")&&hosting&&ballot.id){ // tests only: the host's tally as it changes
         static Marks logged{};
@@ -723,7 +791,15 @@ static void vote_tick(){
             if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
                !strncmp((const char*)data(),"LEAVING",7))return;
 #endif
-            static uint32_t voted;const int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
+            static uint32_t voted;
+            int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
+#ifdef DRTC_ROAD_BENCH
+            if(mission::bench_exit_case()!=road_bench::ExitCase::Default)return;
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")){
+                const int pick=road_bench::exit_pick(road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT")),prompt.title);
+                if(pick>=0&&pick<prompt.count)c=pick;
+            }
+#endif
             if(voted!=prompt.id){voted=prompt.id;Pick p{prompt.id,uint8_t(c)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
                 char l[64];snprintf(l,sizeof(l),"test: guest voted %d",c);log_line(l);}
         }
@@ -758,6 +834,15 @@ static void vote_tick(){
         int winner=pending_choice;
         for(int i=0;i<4;i++)if(marks.picks[i]==winner&&now-launched[i]<flight_ms+impact_ms)return;
 
+#ifdef DRTC_ROAD_BENCH
+        const auto mode=mission::bench_exit_case();
+        if((mode==road_bench::ExitCase::Stay||mode==road_bench::ExitCase::Split)&&
+           !strcmp((const char*)data(),"OH NO!")){
+            log_line(winner?"test: resolved Just GO":"test: resolved Stay");
+            if(!winner)mission::bench_regroup=mission::epoch;
+        }
+#endif
+        journal::pick(winner);
         num(0x13e8)=num(0x13ec);num(0x179c)=winner;num(0x17a4)=winner;
         num(0x17a0)=1;resolving=true;
     }

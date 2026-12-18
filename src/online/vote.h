@@ -4,6 +4,13 @@
 #include "party.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
+// These are bounded native CYOA fields, never assume a menu is safe to
+// dismiss just because the first choice says BACK.
+inline bool upgrade_exit(const char *first,const char *text,int count){
+    return count>0&&count<=8&&memchr(first,0,80)&&memchr(text,0,5000)&&
+        (!strcmp(first,"Leave for now")||!strcmp(first,"Leave this thing be")||!strcmp(first,"BACK"))&&
+        strstr(text,"ZOMBO POINTS:");
+}
 // Once every voter has picked, a timed vote is decided SettleMs later, or at its deadline if that's sooner (the owner,
 // 2026-12-09: a 3 second countdown after everyone picks). Picks can still change until then. Every screen works out
 // the countdown from the same marks (all_picked), so it needs nothing new on the wire.
@@ -89,7 +96,14 @@ struct Rules {
     }
 };
 static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
-struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];};
+struct Note {
+    uint8_t stop,condition,story,forecast,line;
+    bool valid()const{
+        return stop<=32&&condition<5&&story<10&&forecast<=89&&line<10&&
+            (stop||(!condition&&!story))&&(forecast||!line);
+    }
+};
+struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];Note note;};
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
 struct Marks {
@@ -104,10 +118,25 @@ struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
 // event scripts set it (cyoa-set-char-icon / cyoa-set-image-icon): a character (kind 1: its look; kind 2: a pet or
 // other drawn body, bank 1-2 and body), or an event card (kind 3: a sprite of the installed content, tinted).
 enum IconKind:uint8_t {NoIcon,CharacterIcon,PetIcon,CardIcon};
-struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;};
+struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;uint8_t crew_id=0;};
 #pragma pack(pop)
+// Disposable display cache only. A restored ballot still has to pass every
+// wire check. The host sends the remaining seconds, which may have decreased.
+struct HeldPanel {
+    Open prior{};
+    Icon image{};
+    char text[5200]{},choices[8][80]{};
+    bool matches(const Open &o,const Icon &i,const char *body,const char (&labels)[8][80])const{
+        if(!prior.id||prior.id!=o.id||o.mode!=Timed||prior.mode!=o.mode||
+           !o.count||o.count>8||prior.count!=o.count||prior.members!=o.members||
+           prior.lines!=o.lines||strcmp(prior.title,o.title)||strcmp(text,body)||
+           i.id!=o.id||memcmp(&image,&i,sizeof(i)))return false;
+        for(unsigned j=0;j<o.count;j++)if(strcmp(choices[j],labels[j]))return false;
+        return true;
+    }
+};
 inline bool valid_icon(const Icon &i,unsigned sprite_count){
-    if(!i.id||i.kind>CardIcon)return false;
+    if(!i.id||i.kind>CardIcon||bool(i.crew_id)!=(i.kind==CharacterIcon||i.kind==PetIcon))return false;
     if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);
     if(i.kind==PetIcon)return i.upper>=1&&i.upper<=drnet::MaxPetBank&&!i.image;
     if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;

@@ -4,11 +4,53 @@
 #include <initializer_list>
 
 namespace drlocal {
+// Track deliberate navigation independently of the engine's cached default
+// button. SDL keycodes here are physical scancodes, not text characters.
+struct MenuFocus {
+    enum Device {Mouse,Keys,Pad};
+    Device device=Mouse;
+    int screen=0;
+    bool inside=true;
+    void input(uint32_t type,uint32_t scan,int detail,int value,int current,bool menu){
+        if(type==0x200){
+            if(detail==11||detail==13||detail==7)inside=false;
+            if(detail==10)inside=true;
+            if(detail==13&&device==Keys)device=Mouse;
+        }else if(type==0x400||type==0x401||type==0x403){
+            device=Mouse;inside=true;
+        }else if(type==0x300&&menu&&((scan>=79&&scan<=82)||scan==4||scan==7||scan==22||scan==26||scan==43)){
+            device=Keys;screen=current;
+        }else if(type==0x651||type==0x603||(type==0x602&&value)||
+                 ((type==0x650||type==0x600)&&detail<2&&(value>16000||value< -16000))){
+            device=Pad;
+        }else if(type==0x654||type==0x606){
+            if(device==Pad)device=Mouse;
+        }
+    }
+    bool navigating(int current){
+        if(device==Keys&&screen!=current)device=Mouse;
+        return device!=Mouse;
+    }
+    bool show(int player,bool navigation,bool valid,bool hover)const{
+        return navigation?valid:player==0&&inside&&hover;
+    }
+};
 // A vote or game-over screen draws its own title. Spectator decoration is for the field.
 // Stay below the connection strip even with the small text preference.
 inline float spectator_row(float native,float ui,bool ping){
     return ping&&16.f*ui<28.f*native?28.f*native:16.f*ui;
 }
+// The native camera stays in the mission for about 60 ticks between the
+// final death and the start of its fade. Allow two extra render intervals
+// for a capped host. Never extend a view by observing a corpse again.
+struct FinalCamera {
+    uint32_t tick=0,generation=0;
+    int character=0;
+    bool bridge(uint32_t now,uint32_t life,int current,bool dead,bool no_survivors)const{
+        return dead&&no_survivors&&character>0&&character<=255&&current==character&&
+               generation==life&&now-tick<=64;
+    }
+};
 inline bool spectator_header(bool terminal,bool ballot,bool native_dialog){
     return !terminal && !ballot && !native_dialog;
 }
